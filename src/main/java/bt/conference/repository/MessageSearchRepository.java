@@ -89,7 +89,7 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
 
     @Override
     protected String getDefaultSortField() {
-        return "created_at";
+        return "createdAt";
     }
 
     // ==================== Message Search with Criteria ====================
@@ -118,7 +118,7 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
             query.skip(criteria.getSkip()).limit(criteria.getLimit());
             query.with(Sort.by(
                     criteria.getSortDirection(),
-                    criteria.getSortField() != null ? criteria.getSortField() : "created_at"
+                    criteria.getSortField() != null ? criteria.getSortField() : "createdAt"
             ));
 
             List<Message> messages = mongoTemplate.find(query, Message.class, COLLECTION_NAME);
@@ -172,11 +172,11 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
             query.addCriteria(Criteria.where("status").ne(Message.STATUS_DELETED));
 
             if (conversationId != null) {
-                query.addCriteria(Criteria.where("conversation_id").is(new ObjectId(conversationId)));
+                query.addCriteria(Criteria.where("conversationId").is(new ObjectId(conversationId)));
             }
 
             query.limit(limit);
-            query.with(Sort.by(Sort.Direction.DESC, "created_at"));
+            query.with(Sort.by(Sort.Direction.DESC, "createdAt"));
 
             List<Message> results = mongoTemplate.find(query, Message.class, COLLECTION_NAME);
             cacheService.put(cacheKey, results);
@@ -206,11 +206,11 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
     }
 
     /**
-     * Find message by unique message_id field.
+     * Find message by unique messageId field.
      */
     public Optional<Message> findByMessageId(String messageId) {
         try {
-            Query query = new Query(Criteria.where("message_id").is(messageId));
+            Query query = new Query(Criteria.where("messageId").is(messageId));
             Message result = mongoTemplate.findOne(query, Message.class, COLLECTION_NAME);
             return Optional.ofNullable(result);
         } catch (MongoException e) {
@@ -233,22 +233,22 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
     public List<Message> findByConversationId(String conversationId, int skip, int limit,
                                               Instant after, Instant before, boolean includeDeleted) {
         try {
-            Criteria criteria = Criteria.where("conversation_id").is(new ObjectId(conversationId));
+            Criteria criteria = Criteria.where("conversationId").is(new ObjectId(conversationId));
 
             if (!includeDeleted) {
                 criteria = criteria.and("status").ne(Message.STATUS_DELETED);
             }
 
             if (after != null) {
-                criteria = criteria.and("created_at").gte(after);
+                criteria = criteria.and("createdAt").gte(after);
             }
             if (before != null) {
-                criteria = criteria.and("created_at").lte(before);
+                criteria = criteria.and("createdAt").lte(before);
             }
 
             Query query = new Query(criteria);
             query.skip(skip).limit(limit);
-            query.with(Sort.by(Sort.Direction.DESC, "created_at"));
+            query.with(Sort.by(Sort.Direction.DESC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -263,10 +263,10 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
      */
     public List<Message> findBySenderId(String senderId, int skip, int limit) {
         try {
-            Query query = new Query(Criteria.where("sender_id").is(senderId)
+            Query query = new Query(Criteria.where("senderId").is(senderId)
                     .and("status").ne(Message.STATUS_DELETED));
             query.skip(skip).limit(limit);
-            query.with(Sort.by(Sort.Direction.DESC, "created_at"));
+            query.with(Sort.by(Sort.Direction.DESC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -280,11 +280,11 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
     public List<Message> findBySenderInConversation(String conversationId, String senderId,
                                                     int skip, int limit) {
         try {
-            Query query = new Query(Criteria.where("conversation_id").is(new ObjectId(conversationId))
-                    .and("sender_id").is(senderId)
+            Query query = new Query(Criteria.where("conversationId").is(new ObjectId(conversationId))
+                    .and("senderId").is(senderId)
                     .and("status").ne(Message.STATUS_DELETED));
             query.skip(skip).limit(limit);
-            query.with(Sort.by(Sort.Direction.DESC, "created_at"));
+            query.with(Sort.by(Sort.Direction.DESC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -297,10 +297,10 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
      */
     public List<Message> findByReceiverId(String receiverId, int skip, int limit) {
         try {
-            Query query = new Query(Criteria.where("recieved_id").is(receiverId)
+            Query query = new Query(Criteria.where("recievedId").is(receiverId)
                     .and("status").ne(Message.STATUS_DELETED));
             query.skip(skip).limit(limit);
-            query.with(Sort.by(Sort.Direction.DESC, "created_at"));
+            query.with(Sort.by(Sort.Direction.DESC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -315,10 +315,10 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
      */
     public List<Message> findByStatus(String conversationId, int status, int skip, int limit) {
         try {
-            Query query = new Query(Criteria.where("conversation_id").is(new ObjectId(conversationId))
+            Query query = new Query(Criteria.where("conversationId").is(new ObjectId(conversationId))
                     .and("status").is(status));
             query.skip(skip).limit(limit);
-            query.with(Sort.by(Sort.Direction.DESC, "created_at"));
+            query.with(Sort.by(Sort.Direction.DESC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -331,10 +331,10 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
      */
     public List<Message> findUnreadMessages(String receiverId, int limit) {
         try {
-            Query query = new Query(Criteria.where("recieved_id").is(receiverId)
+            Query query = new Query(Criteria.where("recievedId").is(receiverId)
                     .and("status").in(Message.STATUS_RECEIVED, Message.STATUS_SENT));
             query.limit(limit);
-            query.with(Sort.by(Sort.Direction.ASC, "created_at"));
+            query.with(Sort.by(Sort.Direction.ASC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -347,11 +347,11 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
      */
     public List<Message> findUnreadInConversation(String conversationId, String receiverId, int limit) {
         try {
-            Query query = new Query(Criteria.where("conversation_id").is(new ObjectId(conversationId))
-                    .and("recieved_id").is(receiverId)
+            Query query = new Query(Criteria.where("conversationId").is(new ObjectId(conversationId))
+                    .and("recievedId").is(receiverId)
                     .and("status").in(Message.STATUS_RECEIVED, Message.STATUS_SENT));
             query.limit(limit);
-            query.with(Sort.by(Sort.Direction.ASC, "created_at"));
+            query.with(Sort.by(Sort.Direction.ASC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -364,7 +364,7 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
      */
     public long countUnreadMessages(String receiverId) {
         try {
-            Query query = new Query(Criteria.where("recieved_id").is(receiverId)
+            Query query = new Query(Criteria.where("recievedId").is(receiverId)
                     .and("status").in(Message.STATUS_RECEIVED, Message.STATUS_SENT));
             return mongoTemplate.count(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -377,8 +377,8 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
      */
     public long countUnreadInConversation(String conversationId, String receiverId) {
         try {
-            Query query = new Query(Criteria.where("conversation_id").is(new ObjectId(conversationId))
-                    .and("recieved_id").is(receiverId)
+            Query query = new Query(Criteria.where("conversationId").is(new ObjectId(conversationId))
+                    .and("recievedId").is(receiverId)
                     .and("status").in(Message.STATUS_RECEIVED, Message.STATUS_SENT));
             return mongoTemplate.count(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -393,11 +393,11 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
      */
     public List<Message> findByType(String conversationId, String type, int skip, int limit) {
         try {
-            Query query = new Query(Criteria.where("conversation_id").is(new ObjectId(conversationId))
+            Query query = new Query(Criteria.where("conversationId").is(new ObjectId(conversationId))
                     .and("type").is(type)
                     .and("status").ne(Message.STATUS_DELETED));
             query.skip(skip).limit(limit);
-            query.with(Sort.by(Sort.Direction.DESC, "created_at"));
+            query.with(Sort.by(Sort.Direction.DESC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -406,15 +406,15 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
     }
 
     /**
-     * Find messages with attachments (file_url is not null).
+     * Find messages with attachments (fileUrl is not null).
      */
     public List<Message> findWithAttachments(String conversationId, int skip, int limit) {
         try {
-            Query query = new Query(Criteria.where("conversation_id").is(new ObjectId(conversationId))
-                    .and("file_url").exists(true).ne(null)
+            Query query = new Query(Criteria.where("conversationId").is(new ObjectId(conversationId))
+                    .and("fileUrl").exists(true).ne(null)
                     .and("status").ne(Message.STATUS_DELETED));
             query.skip(skip).limit(limit);
-            query.with(Sort.by(Sort.Direction.DESC, "created_at"));
+            query.with(Sort.by(Sort.Direction.DESC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -432,7 +432,7 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
             Query query = new Query(Criteria.where("mentions").in(userId)
                     .and("status").ne(Message.STATUS_DELETED));
             query.skip(skip).limit(limit);
-            query.with(Sort.by(Sort.Direction.DESC, "created_at"));
+            query.with(Sort.by(Sort.Direction.DESC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -446,11 +446,11 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
     public List<Message> findByMentionInConversation(String conversationId, Long userId,
                                                      int skip, int limit) {
         try {
-            Query query = new Query(Criteria.where("conversation_id").is(new ObjectId(conversationId))
+            Query query = new Query(Criteria.where("conversationId").is(new ObjectId(conversationId))
                     .and("mentions").in(userId)
                     .and("status").ne(Message.STATUS_DELETED));
             query.skip(skip).limit(limit);
-            query.with(Sort.by(Sort.Direction.DESC, "created_at"));
+            query.with(Sort.by(Sort.Direction.DESC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -465,10 +465,10 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
      */
     public List<Message> findReplies(String parentMessageId, int limit) {
         try {
-            Query query = new Query(Criteria.where("reply_to").is(new ObjectId(parentMessageId))
+            Query query = new Query(Criteria.where("replyTo").is(new ObjectId(parentMessageId))
                     .and("status").ne(Message.STATUS_DELETED));
             query.limit(limit);
-            query.with(Sort.by(Sort.Direction.ASC, "created_at"));
+            query.with(Sort.by(Sort.Direction.ASC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -481,7 +481,7 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
      */
     public long countReplies(String parentMessageId) {
         try {
-            Query query = new Query(Criteria.where("reply_to").is(new ObjectId(parentMessageId))
+            Query query = new Query(Criteria.where("replyTo").is(new ObjectId(parentMessageId))
                     .and("status").ne(Message.STATUS_DELETED));
             return mongoTemplate.count(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -497,16 +497,16 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
     public List<Message> findByDateRange(String conversationId, Instant start, Instant end,
                                          int skip, int limit) {
         try {
-            Criteria criteria = Criteria.where("created_at").gte(start).lte(end)
+            Criteria criteria = Criteria.where("createdAt").gte(start).lte(end)
                     .and("status").ne(Message.STATUS_DELETED);
 
             if (conversationId != null) {
-                criteria = criteria.and("conversation_id").is(new ObjectId(conversationId));
+                criteria = criteria.and("conversationId").is(new ObjectId(conversationId));
             }
 
             Query query = new Query(criteria);
             query.skip(skip).limit(limit);
-            query.with(Sort.by(Sort.Direction.DESC, "created_at"));
+            query.with(Sort.by(Sort.Direction.DESC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -525,10 +525,10 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
                     .map(ObjectId::new)
                     .toList();
 
-            Query query = new Query(Criteria.where("conversation_id").in(objectIds)
+            Query query = new Query(Criteria.where("conversationId").in(objectIds)
                     .and("status").ne(Message.STATUS_DELETED));
             query.limit(limit);
-            query.with(Sort.by(Sort.Direction.DESC, "created_at"));
+            query.with(Sort.by(Sort.Direction.DESC, "createdAt"));
 
             return mongoTemplate.find(query, Message.class, COLLECTION_NAME);
         } catch (MongoException e) {
@@ -544,10 +544,10 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
 
         for (String convId : conversationIds) {
             try {
-                Query query = new Query(Criteria.where("conversation_id").is(new ObjectId(convId))
+                Query query = new Query(Criteria.where("conversationId").is(new ObjectId(convId))
                         .and("status").ne(Message.STATUS_DELETED));
                 query.limit(1);
-                query.with(Sort.by(Sort.Direction.DESC, "created_at"));
+                query.with(Sort.by(Sort.Direction.DESC, "createdAt"));
 
                 Message lastMsg = mongoTemplate.findOne(query, Message.class, COLLECTION_NAME);
                 if (lastMsg != null) {
@@ -599,7 +599,7 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
 
     private void addFilterCriteria(Query query, MessageSearchCriteria criteria) {
         if (criteria.getConversationId() != null) {
-            query.addCriteria(Criteria.where("conversation_id")
+            query.addCriteria(Criteria.where("conversationId")
                     .is(new ObjectId(criteria.getConversationId())));
         }
 
@@ -607,15 +607,15 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
             List<ObjectId> objectIds = criteria.getConversationIds().stream()
                     .map(ObjectId::new)
                     .toList();
-            query.addCriteria(Criteria.where("conversation_id").in(objectIds));
+            query.addCriteria(Criteria.where("conversationId").in(objectIds));
         }
 
         if (criteria.getSenderId() != null) {
-            query.addCriteria(Criteria.where("sender_id").is(criteria.getSenderId()));
+            query.addCriteria(Criteria.where("senderId").is(criteria.getSenderId()));
         }
 
         if (criteria.getReceiverId() != null) {
-            query.addCriteria(Criteria.where("recieved_id").is(criteria.getReceiverId()));
+            query.addCriteria(Criteria.where("recievedId").is(criteria.getReceiverId()));
         }
 
         if (criteria.getType() != null) {
@@ -627,7 +627,7 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
         }
 
         if (Boolean.TRUE.equals(criteria.getHasAttachment())) {
-            query.addCriteria(Criteria.where("file_url").exists(true).ne(null));
+            query.addCriteria(Criteria.where("fileUrl").exists(true).ne(null));
         }
 
         if (criteria.getMentionUserId() != null) {
@@ -635,19 +635,19 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
         }
 
         if (criteria.getReplyTo() != null) {
-            query.addCriteria(Criteria.where("reply_to").is(new ObjectId(criteria.getReplyTo())));
+            query.addCriteria(Criteria.where("replyTo").is(new ObjectId(criteria.getReplyTo())));
         }
 
         if (criteria.getAfter() != null) {
-            query.addCriteria(Criteria.where("created_at").gte(criteria.getAfter()));
+            query.addCriteria(Criteria.where("createdAt").gte(criteria.getAfter()));
         }
 
         if (criteria.getBefore() != null) {
-            query.addCriteria(Criteria.where("created_at").lte(criteria.getBefore()));
+            query.addCriteria(Criteria.where("createdAt").lte(criteria.getBefore()));
         }
 
         if (criteria.getClientType() != null) {
-            query.addCriteria(Criteria.where("client_type").is(criteria.getClientType()));
+            query.addCriteria(Criteria.where("clientType").is(criteria.getClientType()));
         }
     }
 
@@ -698,21 +698,21 @@ public class MessageSearchRepository extends BaseSearchRepository<Message> {
         logger.info("db.messages.createIndex({ body: 'text' }, { name: 'message_body_text' });");
         logger.info("");
         logger.info("// Primary indexes for common query patterns");
-        logger.info("db.messages.createIndex({ message_id: 1 }, { unique: true, name: 'message_id_unique_idx' });");
-        logger.info("db.messages.createIndex({ conversation_id: 1, created_at: -1 }, { name: 'conv_created_idx' });");
-        logger.info("db.messages.createIndex({ conversation_id: 1, sender_id: 1, created_at: -1 }, { name: 'conv_sender_idx' });");
-        logger.info("db.messages.createIndex({ conversation_id: 1, status: 1, created_at: -1 }, { name: 'conv_status_idx' });");
+        logger.info("db.messages.createIndex({ messageId: 1 }, { unique: true, name: 'message_id_unique_idx' });");
+        logger.info("db.messages.createIndex({ conversationId: 1, createdAt: -1 }, { name: 'conv_created_idx' });");
+        logger.info("db.messages.createIndex({ conversationId: 1, senderId: 1, createdAt: -1 }, { name: 'conv_sender_idx' });");
+        logger.info("db.messages.createIndex({ conversationId: 1, status: 1, createdAt: -1 }, { name: 'conv_status_idx' });");
         logger.info("");
         logger.info("// Indexes for receiver and unread queries");
-        logger.info("db.messages.createIndex({ recieved_id: 1, status: 1, created_at: -1 }, { name: 'receiver_status_idx' });");
+        logger.info("db.messages.createIndex({ recievedId: 1, status: 1, createdAt: -1 }, { name: 'receiver_status_idx' });");
         logger.info("");
         logger.info("// Indexes for filtering by type and attachments");
-        logger.info("db.messages.createIndex({ conversation_id: 1, type: 1, created_at: -1 }, { name: 'conv_type_idx' });");
-        logger.info("db.messages.createIndex({ conversation_id: 1, file_url: 1, created_at: -1 }, { name: 'conv_attachment_idx' });");
+        logger.info("db.messages.createIndex({ conversationId: 1, type: 1, createdAt: -1 }, { name: 'conv_type_idx' });");
+        logger.info("db.messages.createIndex({ conversationId: 1, fileUrl: 1, createdAt: -1 }, { name: 'conv_attachment_idx' });");
         logger.info("");
         logger.info("// Indexes for threads and mentions");
-        logger.info("db.messages.createIndex({ reply_to: 1, created_at: 1 }, { name: 'reply_thread_idx' });");
-        logger.info("db.messages.createIndex({ mentions: 1, created_at: -1 }, { name: 'mentions_idx' });");
+        logger.info("db.messages.createIndex({ replyTo: 1, createdAt: 1 }, { name: 'reply_thread_idx' });");
+        logger.info("db.messages.createIndex({ mentions: 1, createdAt: -1 }, { name: 'mentions_idx' });");
         logger.info("================================================================");
     }
 

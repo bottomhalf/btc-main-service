@@ -1,6 +1,7 @@
 package bt.conference.controller;
 
 import bt.conference.model.GlobalSearchResponse;
+import bt.conference.model.SearchedMessage;
 import bt.conference.service.MessageSearchService;
 import com.fierhub.model.ApiErrorResponse;
 import com.fierhub.model.BaseResponse;
@@ -35,7 +36,7 @@ public class MessageSearchController {
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "limit", defaultValue = "20") int limit) {
 
-        var response = messageSearchService.searchMessagesService(query, page, limit);
+        var response = messageSearchService.searchMessagesService(query, null, page, limit);
         return BaseResponse.Ok(response);
     }
 
@@ -46,10 +47,11 @@ public class MessageSearchController {
     @GetMapping("get")
     public BaseResponse getMessages(
             @RequestParam("id") String query,
+            @RequestParam("recipientId") String recipientId,
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "limit", defaultValue = "20") int limit) {
 
-        Map<String, Object> response = messageSearchService.searchMessagesService(query, page, limit);
+        SearchedMessage response = messageSearchService.searchMessagesService(query, recipientId, page, limit);
         return BaseResponse.Ok(response);
     }
 

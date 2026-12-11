@@ -25,28 +25,28 @@ import java.util.List;
 @Document(collection = "messages")
 @CompoundIndexes({
         // Primary query pattern: messages in a conversation ordered by time
-        @CompoundIndex(name = "conv_created_idx", def = "{'conversation_id': 1, 'created_at': -1}"),
+        @CompoundIndex(name = "conv_created_idx", def = "{'conversationId': 1, 'createdAt': -1}"),
 
         // Find messages by sender in a conversation
-        @CompoundIndex(name = "conv_sender_idx", def = "{'conversation_id': 1, 'sender_id': 1, 'created_at': -1}"),
+        @CompoundIndex(name = "conv_sender_idx", def = "{'conversationId': 1, 'senderId': 1, 'createdAt': -1}"),
 
         // Find messages by status (for unread, delivered, etc.)
-        @CompoundIndex(name = "conv_status_idx", def = "{'conversation_id': 1, 'status': 1, 'created_at': -1}"),
+        @CompoundIndex(name = "conv_status_idx", def = "{'conversationId': 1, 'status': 1, 'createdAt': -1}"),
 
         // Find messages by receiver (for delivery status updates)
-        @CompoundIndex(name = "receiver_status_idx", def = "{'recieved_id': 1, 'status': 1, 'created_at': -1}"),
+        @CompoundIndex(name = "receiver_status_idx", def = "{'recievedId': 1, 'status': 1, 'createdAt': -1}"),
 
         // Find messages by type (text, image, file, etc.)
-        @CompoundIndex(name = "conv_type_idx", def = "{'conversation_id': 1, 'type': 1, 'created_at': -1}"),
+        @CompoundIndex(name = "conv_type_idx", def = "{'conversationId': 1, 'type': 1, 'createdAt': -1}"),
 
         // Find reply threads
-        @CompoundIndex(name = "reply_thread_idx", def = "{'reply_to': 1, 'created_at': 1}"),
+        @CompoundIndex(name = "reply_thread_idx", def = "{'replyTo': 1, 'createdAt': 1}"),
 
         // Find messages mentioning users
-        @CompoundIndex(name = "mentions_idx", def = "{'mentions': 1, 'created_at': -1}"),
+        @CompoundIndex(name = "mentions_idx", def = "{'mentions': 1, 'createdAt': -1}"),
 
-        // Unique message_id lookup
-        @CompoundIndex(name = "message_id_unique_idx", def = "{'message_id': 1}", unique = true)
+        // Unique messageId lookup
+        @CompoundIndex(name = "message_id_unique_idx", def = "{'messageId': 1}", unique = true)
 })
 public class Message {
 
@@ -56,28 +56,28 @@ public class Message {
     /**
      * Unique message identifier (UUID or client-generated ID)
      */
-    @Field("message_id")
+    @Field("messageId")
     @Indexed(unique = true)
     private String messageId;
 
     /**
      * Reference to the conversation this message belongs to
      */
-    @Field("conversation_id")
+    @Field("conversationId")
     @Indexed
     private String conversationId;
 
     /**
      * ID of the user who sent this message
      */
-    @Field("sender_id")
+    @Field("senderId")
     @Indexed
     private String senderId;
 
     /**
      * ID of the intended receiver (for direct messages)
      */
-    @Field("recieved_id")
+    @Field("recievedId")
     private String recievedId;
 
     /**
@@ -102,13 +102,13 @@ public class Message {
     /**
      * URL for attached file (image, video, document, etc.)
      */
-    @Field("file_url")
+    @Field("fileUrl")
     private String fileUrl;
 
     /**
      * Reference to parent message if this is a reply
      */
-    @Field("reply_to")
+    @Field("replyTo")
     private String replyTo;
 
     /**
@@ -126,20 +126,20 @@ public class Message {
     /**
      * Client type: web, mobile, desktop, api
      */
-    @Field("client_type")
+    @Field("clientType")
     private String clientType;
 
     /**
      * When the message was created
      */
-    @Field("created_at")
+    @Field("createdAt")
     @Indexed
     private Instant createdAt;
 
     /**
      * When the message was last edited (null if never edited)
      */
-    @Field("edited_at")
+    @Field("editedAt")
     private Instant editedAt;
 
     /**
@@ -157,7 +157,7 @@ public class Message {
     /**
      * Flag indicating if this message started a new conversation
      */
-    @Field("is_new_conversation")
+    @Field("isNewConversation")
     private Boolean isNewConversation;
 
     // ==================== Status Constants ====================
@@ -235,7 +235,7 @@ public class Message {
     @AllArgsConstructor
     public static class Reaction {
 
-        @Field("user_id")
+        @Field("userId")
         private String userId;
 
         @Field("emoji")

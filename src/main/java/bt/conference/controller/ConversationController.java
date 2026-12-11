@@ -65,6 +65,16 @@ public class ConversationController {
     }
 
     /**
+     * Create or update a conversation by id
+     * POST /api/conversations/create-conversation
+     */
+    @PostMapping("create-conversation")
+    public BaseResponse createConversation(@RequestBody Conversation conversation) throws Exception {
+        Conversation response = conversationService.createConversationService(conversation);
+        return BaseResponse.Ok(response);
+    }
+
+    /**
      * Search conversations by username, email, or conversation name
      * GET /api/conversations/search?term=john&pageNumber=1&pageSize=10
      */

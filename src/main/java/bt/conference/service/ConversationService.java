@@ -48,13 +48,14 @@ public class ConversationService {
     private final UsersRepository usersRepository;
     private final MongoTemplate mongoTemplate;
     private final UserSession userSession;
+    private final UtilService utilService;
 
     private static final String COLLECTION_CONVERSATIONS = "conversations";
     private static final String COLLECTION_CONVERSATION_MEMBERS = "conversation_members";
     private static final String COLLECTION_MESSAGES = "messages";
     private static final String COLLECTION_REACTIONS = "reactions";
 
-    private static final Logger logger = Logger.getLogger(ObjectIdGenerators.UUIDGenerator.class.getName());
+    private static final Logger logger = Logger.getLogger(ConversationService.class.getName());
 
     /**
      * Get ALL conversations with pagination (No filter)
@@ -277,6 +278,256 @@ public class ConversationService {
     }
 
     /**
+     * Create a new conversation if the given id does not exist, otherwise update the existing record.
+     */
+    public Conversation createConversationService(Conversation conversation) {
+        if (conversation == null || conversation.getId() == null || conversation.getId().trim().isEmpty()) {
+            throw new IllegalArgumentException("Conversation id must not be null or empty");
+        }
+
+        String conversationId = conversation.getId().trim();
+        Instant now = Instant.now();
+        List<Participant> incomingParticipants = conversation.getParticipants();
+
+        Optional<Conversation> existingOpt = conversationRepository.findById(conversationId);
+        Conversation saved;
+
+        if (existingOpt.isEmpty()) {
+            List<String> participantIds = resolveParticipantIds(conversation.getParticipantIds(), incomingParticipants);
+            List<String> searchableMemberInfo = resolveSearchableMemberInfo(
+                    conversation.getSearchableMemberInfo(), incomingParticipants);
+            int memberCount = conversation.getMemberCount() > 0
+                    ? conversation.getMemberCount()
+                    : participantIds.size();
+
+            Conversation toInsert = Conversation.builder()
+                    .id(conversationId)
+                    .avatar(conversation.getAvatar() != null ? conversation.getAvatar() : ApplicationConstant.EmptyString)
+                    .createdAt(conversation.getCreatedAt() != null ? conversation.getCreatedAt() : now)
+                    .createdBy(resolveCreatedBy(conversation.getCreatedBy(), participantIds))
+                    .description(conversation.getDescription() != null
+                            ? conversation.getDescription() : ApplicationConstant.EmptyString)
+                    .isDeleted(false)
+                    .lastMessageAt(conversation.getLastMessageAt())
+                    .lastMessageId(conversation.getLastMessageId() != null
+                            ? conversation.getLastMessageId() : ApplicationConstant.EmptyString)
+                    .memberCount(memberCount)
+                    .settings(conversation.getSettings() != null
+                            ? conversation.getSettings() : defaultConversationSettings())
+                    .title(conversation.getTitle())
+                    .type(conversation.getType())
+                    .searchableMemberInfo(searchableMemberInfo)
+                    .participantIds(participantIds)
+                    .participants(incomingParticipants)
+                    .build();
+
+            saved = conversationRepository.save(toInsert);
+            log.info("Inserted new conversation: {}", saved.getId());
+        } else {
+            Conversation existing = existingOpt.get();
+
+            if (conversation.getAvatar() != null) {
+                existing.setAvatar(conversation.getAvatar());
+            }
+            if (conversation.getDescription() != null) {
+                existing.setDescription(conversation.getDescription());
+            }
+            if (conversation.getTitle() != null) {
+                existing.setTitle(conversation.getTitle());
+            }
+            if (conversation.getType() != null) {
+                existing.setType(conversation.getType());
+            }
+            if (conversation.getLastMessageAt() != null) {
+                existing.setLastMessageAt(conversation.getLastMessageAt());
+            }
+            if (conversation.getLastMessageId() != null) {
+                existing.setLastMessageId(conversation.getLastMessageId());
+            }
+            if (conversation.getSettings() != null) {
+                existing.setSettings(conversation.getSettings());
+            }
+            if (conversation.getCreatedBy() != null && !conversation.getCreatedBy().isBlank()) {
+                existing.setCreatedBy(conversation.getCreatedBy());
+            }
+
+            List<String> resolvedParticipantIds = resolveParticipantIds(
+                    conversation.getParticipantIds(), incomingParticipants);
+            if (!resolvedParticipantIds.isEmpty() || conversation.getParticipantIds() != null) {
+                existing.setParticipantIds(resolvedParticipantIds);
+            }
+
+            if (conversation.getMemberCount() > 0) {
+                existing.setMemberCount(conversation.getMemberCount());
+            } else if (existing.getParticipantIds() != null && !existing.getParticipantIds().isEmpty()) {
+                existing.setMemberCount(existing.getParticipantIds().size());
+            }
+
+            List<String> resolvedSearchableInfo = resolveSearchableMemberInfo(
+                    conversation.getSearchableMemberInfo(), incomingParticipants);
+            if (!resolvedSearchableInfo.isEmpty()) {
+                existing.setSearchableMemberInfo(resolvedSearchableInfo);
+            }
+
+            saved = conversationRepository.save(existing);
+            log.info("Updated existing conversation: {}", saved.getId());
+        }
+
+        syncConversationMembers(saved, incomingParticipants, saved.getParticipantIds(), now);
+        saved.setParticipants(incomingParticipants);
+        return saved;
+    }
+
+    private Conversation.ConversationSettings defaultConversationSettings() {
+        return Conversation.ConversationSettings.builder()
+                .allowReactions(true)
+                .allowPinning(true)
+                .adminOnlyPost(false)
+                .build();
+    }
+
+    private List<String> resolveParticipantIds(List<String> participantIds, List<Participant> participants) {
+        Set<String> uniqueIds = new LinkedHashSet<>();
+        if (participantIds != null) {
+            for (String id : participantIds) {
+                if (id != null && !id.isBlank()) {
+                    uniqueIds.add(id.trim());
+                }
+            }
+        }
+        if (uniqueIds.isEmpty() && participants != null) {
+            for (Participant p : participants) {
+                if (p != null && p.getUserId() != null && !p.getUserId().isBlank()) {
+                    uniqueIds.add(p.getUserId().trim());
+                }
+            }
+        }
+        return new ArrayList<>(uniqueIds);
+    }
+
+    private List<String> resolveSearchableMemberInfo(
+            List<String> searchableMemberInfo, List<Participant> participants) {
+        if (searchableMemberInfo != null && !searchableMemberInfo.isEmpty()) {
+            return new ArrayList<>(searchableMemberInfo);
+        }
+        if (participants == null || participants.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<String> info = new ArrayList<>();
+        for (Participant p : participants) {
+            if (p != null) {
+                String entry = String.join(" ",
+                        p.getFirstName() != null ? p.getFirstName() : "",
+                        p.getLastName() != null ? p.getLastName() : "",
+                        p.getEmail() != null ? p.getEmail() : "",
+                        p.getUserId() != null ? p.getUserId() : ""
+                ).trim().replaceAll("\\s+", " ");
+                if (!entry.isEmpty()) {
+                    info.add(entry);
+                }
+            }
+        }
+        return info;
+    }
+
+    private String resolveCreatedBy(String createdBy, List<String> participantIds) {
+        if (createdBy != null && !createdBy.isBlank()) {
+            return createdBy.trim();
+        }
+        try {
+            if (userSession != null && userSession.getUserId() != null && !userSession.getUserId().isBlank()) {
+                return userSession.getUserId().trim();
+            }
+        } catch (Exception ignored) {
+            // Request-scoped UserSession may be unavailable outside an authenticated request context
+        }
+        if (participantIds != null && !participantIds.isEmpty()) {
+            return participantIds.get(0);
+        }
+        return null;
+    }
+
+    private void syncConversationMembers(
+            Conversation saved,
+            List<Participant> participants,
+            List<String> participantIds,
+            Instant now) {
+        Map<String, Participant> participantById = new LinkedHashMap<>();
+        if (participants != null) {
+            for (Participant p : participants) {
+                if (p != null && p.getUserId() != null && !p.getUserId().isBlank()) {
+                    participantById.putIfAbsent(p.getUserId().trim(), p);
+                }
+            }
+        }
+
+        Set<String> allUserIds = new LinkedHashSet<>();
+        if (participantIds != null) {
+            for (String id : participantIds) {
+                if (id != null && !id.isBlank()) {
+                    allUserIds.add(id.trim());
+                }
+            }
+        }
+        allUserIds.addAll(participantById.keySet());
+
+        if (allUserIds.isEmpty()) {
+            return;
+        }
+
+        List<ConversationMembers> membersToSave = new ArrayList<>();
+        for (String userId : allUserIds) {
+            if (conversationMembersRepository.existsByConversationIdAndUserId(saved.getId(), userId)) {
+                continue;
+            }
+            Participant p = participantById.get(userId);
+            String role = (p != null && p.getRole() != null && !p.getRole().isBlank())
+                    ? p.getRole().trim().toUpperCase()
+                    : "MEMBER";
+            Instant joinedAt = (p != null && p.getJoinedAt() != null) ? p.getJoinedAt() : now;
+            String nickname = buildParticipantNickname(p, userId);
+
+            membersToSave.add(ConversationMembers.builder()
+                    .id(new ObjectId().toHexString())
+                    .conversationId(saved.getId())
+                    .userId(userId)
+                    .role(role)
+                    .joinedAt(joinedAt)
+                    .joinedBy(saved.getCreatedBy())
+                    .status("ACTIVE")
+                    .unreadCount(0)
+                    .isMuted(false)
+                    .isPinned(false)
+                    .isArchived(false)
+                    .notification("ALL")
+                    .nickname(nickname)
+                    .createdAt(now)
+                    .updatedAt(now)
+                    .build());
+        }
+
+        if (!membersToSave.isEmpty()) {
+            conversationMembersRepository.saveAll(membersToSave);
+        }
+    }
+
+    private String buildParticipantNickname(Participant participant, String fallbackUserId) {
+        if (participant == null) {
+            return fallbackUserId;
+        }
+        String first = participant.getFirstName() != null ? participant.getFirstName().trim() : "";
+        String last = participant.getLastName() != null ? participant.getLastName().trim() : "";
+        String full = (first + " " + last).trim();
+        if (!full.isEmpty()) {
+            return full;
+        }
+        if (participant.getEmail() != null && !participant.getEmail().isBlank()) {
+            return participant.getEmail().trim();
+        }
+        return fallbackUserId;
+    }
+
+    /**
      * Search conversations by term (username, email, conversation_name)
      */
     public Conversation createSingleChannelService(String senderId, String receiverId) throws Exception {
@@ -367,9 +618,9 @@ public class ConversationService {
         } else {
             var first = participants.stream().findAny();
             if (first.isPresent()) {
-                conversationInstance.setId(generateMongoObjectId(userId, first.get().getUserId()));
+                conversationInstance.setId(utilService.generateMongoObjectId(userId, first.get().getUserId()));
             } else {
-                conversationInstance.setId(generateMongoObjectId(userId, "empty"));
+                conversationInstance.setId(utilService.generateMongoObjectId(userId, "empty"));
             }
         }
 
@@ -411,56 +662,6 @@ public class ConversationService {
         return hex.matches("^[a-fA-F0-9]{24}$");
     }
 
-    public String generateUUID(String firstUserId, String secondUserId) {
-        // Sort both IDs lexicographically
-        String id1;
-        String id2;
-
-        if (firstUserId.compareTo(secondUserId) <= 0) {
-            id1 = firstUserId;
-            id2 = secondUserId;
-        } else {
-            id1 = secondUserId;
-            id2 = firstUserId;
-        }
-
-        // Concatenate after sorting
-        String value = id1 + id2;
-
-        // Fixed namespace
-        UUID namespace = UUID.fromString("6ba7b810-9dad-11d1-80b4-00c04fd430c8");
-
-        // Deterministic UUID
-        byte[] nameBytes = (namespace.toString() + value)
-                .getBytes(StandardCharsets.UTF_8);
-
-        UUID clientID = UUID.nameUUIDFromBytes(nameBytes);
-
-        logger.info(clientID.toString());
-
-        return clientID.toString();
-    }
-
-    public String generateMongoObjectId(String firstUserId, String secondUserId) {
-        try {
-            // Generate deterministic UUID
-            String uuid = generateUUID(firstUserId, secondUserId);
-
-            // SHA-1 hash of UUID
-            MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
-            byte[] hash = sha1.digest(uuid.getBytes(StandardCharsets.UTF_8));
-
-            // Take first 12 bytes
-            byte[] objectIdBytes = new byte[12];
-            System.arraycopy(hash, 0, objectIdBytes, 0, 12);
-
-            return new ObjectId(objectIdBytes).toHexString();
-
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to generate MongoDB ObjectId", e);
-        }
-    }
-
     private Conversation createConversationService(String senderId, String type, CreateGroupRequest groupRequest) throws Exception {
         // Get user details
         var users = usersRepository.findAllById(groupRequest.getMemberIds());
@@ -491,7 +692,7 @@ public class ConversationService {
         
         // Build conversation
         Instant now = Instant.now();
-        String conversationIdHex = generateMongoObjectId(sender.getId(), firstReceiver.getId());
+        String conversationIdHex = utilService.generateMongoObjectId(sender.getId(), firstReceiver.getId());
         var title = "";
         if (type.equalsIgnoreCase(ApplicationConstant.DirectChat)) {
             title = receivers.get(0).getFirstName() + " " + firstReceiver.getLastName();
@@ -594,7 +795,7 @@ public class ConversationService {
                 ? Collections.emptyList()
                 : usersRepository.findAllById(uniqueParticipantIds);
 
-        String conversationIdHex = generateMongoObjectId(senderDetail.getId(), senderDetail.getId());
+        String conversationIdHex = utilService.generateMongoObjectId(senderDetail.getId(), senderDetail.getId());
 
         Conversation conversationInstance = Conversation.builder()
                 .id(conversationIdHex)
@@ -907,7 +1108,7 @@ public class ConversationService {
 
         // Fetch message IDs to ensure cascading reaction updates/removals
         Query msgFindQuery = buildChatMessagesQuery(chatId);
-        msgFindQuery.fields().include("_id").include("message_id");
+        msgFindQuery.fields().include("_id").include("messageId");
         List<Message> messages = mongoTemplate.find(msgFindQuery, Message.class, COLLECTION_MESSAGES);
         List<String> messageIdentifiers = extractMessageIdentifiers(messages);
 
@@ -991,7 +1192,7 @@ public class ConversationService {
         validateChatId(chatId);
 
         Query msgFindQuery = buildChatMessagesQuery(chatId);
-        msgFindQuery.fields().include("_id").include("message_id");
+        msgFindQuery.fields().include("_id").include("messageId");
         List<Message> messages = mongoTemplate.find(msgFindQuery, Message.class, COLLECTION_MESSAGES);
         List<String> messageIdentifiers = extractMessageIdentifiers(messages);
 
@@ -1192,8 +1393,7 @@ public class ConversationService {
     private Criteria buildMemberConversationCriteria(String chatId) {
         List<Criteria> criteriaList = new ArrayList<>();
         criteriaList.add(Criteria.where("conversationId").is(chatId));
-        criteriaList.add(Criteria.where("conversation_id").is(chatId));
-        criteriaList.add(Criteria.where("chat_id").is(chatId));
+        criteriaList.add(Criteria.where("chatId").is(chatId));
         if (isValidObjectIdHex(chatId)) {
             criteriaList.add(Criteria.where("conversationId").is(new ObjectId(chatId)));
         }
@@ -1202,27 +1402,24 @@ public class ConversationService {
 
     private Query buildChatMessagesQuery(String chatId) {
         List<Criteria> criteriaList = new ArrayList<>();
-        criteriaList.add(Criteria.where("conversation_id").is(chatId));
         criteriaList.add(Criteria.where("conversationId").is(chatId));
-        criteriaList.add(Criteria.where("chat_id").is(chatId));
+        criteriaList.add(Criteria.where("chatId").is(chatId));
         if (isValidObjectIdHex(chatId)) {
-            criteriaList.add(Criteria.where("conversation_id").is(new ObjectId(chatId)));
+            criteriaList.add(Criteria.where("conversationId").is(new ObjectId(chatId)));
         }
         return new Query(new Criteria().orOperator(criteriaList.toArray(new Criteria[0])));
     }
 
     private Query buildChatReactionsQuery(String chatId, List<String> messageIdentifiers) {
         List<Criteria> reactionCriteria = new ArrayList<>();
-        reactionCriteria.add(Criteria.where("chat_id").is(chatId));
-        reactionCriteria.add(Criteria.where("conversation_id").is(chatId));
+        reactionCriteria.add(Criteria.where("chatId").is(chatId));
         reactionCriteria.add(Criteria.where("conversationId").is(chatId));
         if (isValidObjectIdHex(chatId)) {
-            reactionCriteria.add(Criteria.where("chat_id").is(new ObjectId(chatId)));
-            reactionCriteria.add(Criteria.where("conversation_id").is(new ObjectId(chatId)));
+            reactionCriteria.add(Criteria.where("chatId").is(new ObjectId(chatId)));
+            reactionCriteria.add(Criteria.where("conversationId").is(new ObjectId(chatId)));
         }
 
         if (messageIdentifiers != null && !messageIdentifiers.isEmpty()) {
-            reactionCriteria.add(Criteria.where("message_id").in(messageIdentifiers));
             reactionCriteria.add(Criteria.where("messageId").in(messageIdentifiers));
         }
 

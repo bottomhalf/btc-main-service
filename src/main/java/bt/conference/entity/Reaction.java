@@ -25,9 +25,9 @@ import java.time.Instant;
 @NoArgsConstructor
 @Document(collection = "reactions")
 @CompoundIndexes({
-        @CompoundIndex(name = "conv_reaction_idx", def = "{'conversation_id': 1, 'created_at': -1}"),
-        @CompoundIndex(name = "chat_reaction_idx", def = "{'chat_id': 1, 'created_at': -1}"),
-        @CompoundIndex(name = "msg_reaction_idx", def = "{'message_id': 1, 'created_at': -1}")
+        @CompoundIndex(name = "conv_reaction_idx", def = "{'conversationId': 1, 'createdAt': -1}"),
+        @CompoundIndex(name = "chat_reaction_idx", def = "{'chatId': 1, 'createdAt': -1}"),
+        @CompoundIndex(name = "msg_reaction_idx", def = "{'messageId': 1, 'createdAt': -1}")
 })
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class Reaction {
@@ -35,22 +35,22 @@ public class Reaction {
     @Id
     private String id;
 
-    @Field("chat_id")
+    @Field("chatId")
     @JsonProperty("chat_id")
     @Indexed
     private String chatId;
 
-    @Field("conversation_id")
+    @Field("conversationId")
     @JsonProperty("conversation_id")
     @Indexed
     private String conversationId;
 
-    @Field("message_id")
+    @Field("messageId")
     @JsonProperty("message_id")
     @Indexed
     private String messageId;
 
-    @Field("user_id")
+    @Field("userId")
     @JsonProperty("user_id")
     @Indexed
     private String userId;
@@ -58,11 +58,11 @@ public class Reaction {
     @Field("emoji")
     private String emoji;
 
-    @Field("created_at")
+    @Field("createdAt")
     @JsonProperty("created_at")
     private Instant createdAt;
 
-    @Field("is_deleted")
+    @Field("isDeleted")
     @JsonProperty("is_deleted")
     private Boolean isDeleted;
 }

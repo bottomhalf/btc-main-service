@@ -64,7 +64,7 @@ public class Conversation {
     @Field("searchableMemberInfo")
     private List<String> searchableMemberInfo;
 
-    @Field("participant_ids")
+    @Field("participantIds")
     private List<String> participantIds;
 
     // Transient fields for API payloads/compatibility
@@ -96,14 +96,30 @@ public class Conversation {
     @Builder
     @AllArgsConstructor
     @NoArgsConstructor
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public static class Participant {
+        @Field("userId")
         private String userId;
+
+        @Field("firstName")
         private String firstName;
+
+        @Field("lastName")
         private String lastName;
+
+        @Field("email")
         private String email;
+
+        @Field("avatar")
         private String avatar;
+
+        @Field("joinedAt")
         private Instant joinedAt;
+
+        @Field("role")
         private String role;
+
+        @Field("status")
         private String status;
 
         @JsonProperty("user_id")
@@ -123,11 +139,21 @@ public class Conversation {
     @Builder
     @AllArgsConstructor
     @NoArgsConstructor
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public static class LastMessage {
+        @Field("messageId")
         private String messageId;
+
+        @Field("content")
         private String content;
+
+        @Field("senderId")
         private String senderId;
+
+        @Field("senderName")
         private String senderName;
+
+        @Field("sentAt")
         private Instant sentAt;
     }
 
@@ -135,6 +161,7 @@ public class Conversation {
     @Builder
     @AllArgsConstructor
     @NoArgsConstructor
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public static class ConversationSettings {
         @Field("allowReactions")
         private boolean allowReactions;

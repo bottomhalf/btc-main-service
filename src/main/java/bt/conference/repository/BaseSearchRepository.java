@@ -81,7 +81,7 @@ public abstract class BaseSearchRepository<T> {
      * Get the default sort field for this entity.
      */
     protected String getDefaultSortField() {
-        return "updated_at";
+        return "updatedAt";
     }
 
     /**

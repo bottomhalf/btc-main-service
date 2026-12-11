@@ -194,13 +194,13 @@ public class GlobalSearchRepository {
         logger.info(
                 "}, { name: 'user_text_search', weights: { firstName: 10, lastName: 10, username: 5, email: 3 }});");
         logger.info("");
-        logger.info("db.conversation.createIndex({");
-        logger.info("  conversation_name: 'text', 'participants.username': 'text', 'participants.email': 'text'");
+        logger.info("db.conversations.createIndex({");
+        logger.info("  title: 'text', 'searchableMemberInfo': 'text'");
         logger.info("}, { name: 'conversation_text_search' });");
         logger.info("");
         logger.info("// Compound indexes for filtering");
         logger.info("db.users.createIndex({ status: 1, updatedAt: -1 });");
-        logger.info("db.conversation.createIndex({ is_active: 1, 'participant_ids': 1, updated_at: -1 });");
+        logger.info("db.conversations.createIndex({ isDeleted: 1, participantIds: 1, lastMessageAt: -1 });");
         logger.info("================================================================");
     }
 
