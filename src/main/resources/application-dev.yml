@@ -97,7 +97,7 @@ search:
 
 kafka:
   topics:
-    send-email: send-email
+    send-email: general_email_service
 
 email:
   brand-name: Confeet
