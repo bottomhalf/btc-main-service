@@ -63,7 +63,7 @@
 		<dependency>
 			<groupId>com.fierhub</groupId>
 			<artifactId>fierhub-service-library</artifactId>
-			<version>1.0-48</version>
+			<version>1.0-49</version>
 		</dependency>
 
 		<dependency>
@@ -72,11 +72,24 @@
 			<scope>runtime</scope>
 		</dependency>
 
+		<dependency>
+			<groupId>org.postgresql</groupId>
+			<artifactId>postgresql</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+
 		<!-- AWS SDK v2 for Cloudflare R2 S3-compatible Presigned URLs -->
 		<dependency>
 			<groupId>software.amazon.awssdk</groupId>
 			<artifactId>s3</artifactId>
 			<version>2.29.10</version>
+		</dependency>
+
+		<!--kafka integration-->
+		<dependency>
+			<groupId>org.springframework.kafka</groupId>
+			<artifactId>spring-kafka</artifactId>
+			<version>3.1.1</version>
 		</dependency>
 	</dependencies>
 

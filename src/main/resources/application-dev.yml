@@ -1,10 +1,64 @@
 spring:
   data:
+    mongodb:
+      host: localhost
+      port: 27017
+      database: confeet
+      username: app_user
+      password: AppUser@Bts#2026!jR4$yT7mQ5nK
+      authentication-database: admin
+
     redis:
       host: "localhost"
       port: "6379"
       password: "bottomhalf_dev$12#001_env"
       database: 0
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/btc_meets?sslmode=disable
+    database: btc_meets
+    password: Bt#Admin!2026_Kvm8x9QpLz24
+    username: admin
+    driver-class-name: org.postgresql.Driver
+
+    hikari:
+      pool-name: "HikariPool-confeet"
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 15000
+      idle-timeout: 300000
+      max-lifetime: 900000
+
+  kafka:
+    bootstrap-servers: localhost:9092,localhost:9093,localhost:9094
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      acks: all
+      retries: 3
+      properties:
+        spring.json.add.type.headers: false
+
+security:
+  jwt:
+    key: bottomhalfx12#@-emstum-api-servic-x#20$46@3211
+    issuer: bottomhalf-hiringbell-services
+    expiry-time-in-seconds: 36000
+    refresh-token-expiry-time-in-seconds: 604800
+    audiance: confeet-services
+
+routes:
+  authorized:
+    - /api/auth/authenticateUser
+    - /api/auth
+    - /api/conference/token
+    - /api/meeting/validateMeeting
+    - /api/meeting/validateMeetingById
+    - /api/auth/v1/authenticateUser
+    - /api/auth/v2/authenticateMobileUser
+    - /api/auth/v1/regenerateToken
+    - /api/auth/v2/generateAccessToken
+    - /api/users/register
 
 # LiveKit configuration
 livekit:
@@ -41,6 +95,16 @@ search:
     window-ms: 10000
     entries: 10000
 
+kafka:
+  topics:
+    send-email: send-email
 
-fierhub:
-  token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJhbnkiLCJuYmYiOjE3OTQ3MjUwMzksImV4cCI6MTgyNzU5OTM0MCwiaWF0IjoxNzk0NzI1MDM5LCJpc3MiOiJpbmZvX2JvdHRvbWhhbGZfaW4iLCJhdWQiOiJmaWVyaHViLXNlcnZpY2VzIn0.xH7Fk7CpxH2ya51UpzBr5eCvAM4-DPFLWlHlpHauy6U_tid25_cid=162"
+email:
+  brand-name: Confeet
+  from: info@hiringbell.com
+  title: Confeet Account Onboarding
+  support-email: info@bottomhalf.in
+  login-url: http://localhost:4200/login
+  onboarding-subject: "Welcome to Confeet! Your Account Details & Temporary Password"
+  template-path: templates/onboarding-welcome-email.html
+  fierhub-token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJhbnkiLCJuYmYiOjE3OTQyODY5NDksImV4cCI6MTg1Njg4ODk0MCwiaWF0IjoxNzk0Mjg2OTQ5LCJpc3MiOiJtYXJnaHViMTJfZ21haWxfY29tIiwiYXVkIjoiZmllcmh1Yi1zZXJ2aWNlcyJ9.u86Ap2yA2Xrjq-a_3OfxTHXF7_XYnLczzzpN8k_5Qmo_tid22_cid=198"

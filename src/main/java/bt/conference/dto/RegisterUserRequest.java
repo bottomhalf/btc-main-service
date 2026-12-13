@@ -12,6 +12,8 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class RegisterUserRequest {
+    private String id;
+    private Long userId;
     private String firstName;
     private String lastName;
     private String mobile;
