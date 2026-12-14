@@ -16,7 +16,7 @@ spring:
 
   datasource:
     url: jdbc:postgresql://localhost:5432/btc_meets?sslmode=disable
-    database: btc_meets
+    database: public
     password: Bt#Admin!2026_Kvm8x9QpLz24
     username: admin
     driver-class-name: org.postgresql.Driver
@@ -39,10 +39,21 @@ spring:
       properties:
         spring.json.add.type.headers: false
 
+  jpa:
+    open-in-view: false
+    show-sql: false
+    hibernate:
+      ddl-auto: none
+      naming:
+        physical-strategy: org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
 security:
   jwt:
-    key: bottomhalfx12#@-emstum-api-servic-x#20$46@3211
-    issuer: bottomhalf-hiringbell-services
+    key: bottomhalfx12#@-confeet-api-servic-x#20$46@3211
+    issuer: bottomhalf-confeet-services
     expiry-time-in-seconds: 36000
     refresh-token-expiry-time-in-seconds: 604800
     audiance: confeet-services
@@ -59,6 +70,7 @@ routes:
     - /api/auth/v1/regenerateToken
     - /api/auth/v2/generateAccessToken
     - /api/users/register
+    - /api/organizations/create
 
 # LiveKit configuration
 livekit:
@@ -107,4 +119,7 @@ email:
   login-url: http://localhost:4200/login
   onboarding-subject: "Welcome to Confeet! Your Account Details & Temporary Password"
   template-path: templates/onboarding-welcome-email.html
+  org-title: Confeet Organization Onboarding
+  org-onboarding-subject: "Welcome {{ORG_NAME}} ({{ORG_CODE}}) to {{BRAND_NAME}}! Organization & Admin Credentials"
+  org-template-path: templates/organization-onboarding-email.html
   fierhub-token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJhbnkiLCJuYmYiOjE3OTQyODY5NDksImV4cCI6MTg1Njg4ODk0MCwiaWF0IjoxNzk0Mjg2OTQ5LCJpc3MiOiJtYXJnaHViMTJfZ21haWxfY29tIiwiYXVkIjoiZmllcmh1Yi1zZXJ2aWNlcyJ9.u86Ap2yA2Xrjq-a_3OfxTHXF7_XYnLczzzpN8k_5Qmo_tid22_cid=198"

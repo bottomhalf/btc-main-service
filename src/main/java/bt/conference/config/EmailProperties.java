@@ -16,5 +16,8 @@ public class EmailProperties {
     private String loginUrl = "#";
     private String onboardingSubject = "Welcome to Confeet! Your Account Details & Temporary Password";
     private String templatePath = "templates/onboarding-welcome-email.html";
+    private String orgTitle = "Confeet Organization Onboarding";
+    private String orgOnboardingSubject = "Welcome {{ORG_NAME}} ({{ORG_CODE}}) to {{BRAND_NAME}}! Your Organization & Admin Credentials";
+    private String orgTemplatePath = "templates/organization-onboarding-email.html";
     private String fierhubToken = "";
 }

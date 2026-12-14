@@ -66,16 +66,127 @@ public class EmailService {
                 trimmedEmail, userId, firstName, lastName, mobile, username, temporaryPassword);
         String subject = resolveSubject(firstName, lastName);
 
-        KafkaEmailEvent payload = KafkaEmailEvent.builder()
-                .To(List.of(trimmedEmail))
-                .From(emailProperties.getFrom())
-                .Title(emailProperties.getTitle())
-                .Subject(subject)
-                .FierhubToken(emailProperties.getFierhubToken())
-                .Body(bodyHtml)
-                .build();
+        publishTemplatedEmail(
+                userId,
+                trimmedEmail,
+                emailProperties.getTitle(),
+                subject,
+                bodyHtml,
+                "Onboarding email to " + trimmedEmail
+        );
+    }
 
-        publishToKafka(userId, payload, "Onboarding email to " + trimmedEmail);
+    /**
+     * Builds the pre-built HTML organization onboarding email with workspace details,
+     * subscription plan, and primary administrator credentials, then publishes a
+     * {@link KafkaEmailEvent} to the configured Kafka topic.
+     */
+    public void sendOrganizationOnboardingEmail(
+            String recipientEmail,
+            String organizationName,
+            String organizationCode,
+            String organizationType,
+            String organizationStatus,
+            String timezone,
+            String defaultLanguage,
+            String planCode,
+            String billingCycle,
+            String subscriptionStatus,
+            String adminEmployeeCode,
+            String adminFirstName,
+            String adminLastName,
+            String adminEmail,
+            String adminMobile,
+            String adminUsername,
+            String adminPassword
+    ) {
+        if (recipientEmail == null || recipientEmail.isBlank()) {
+            logger.warn("Recipient email is empty; skipping organization onboarding email for orgCode={}", organizationCode);
+            return;
+        }
+
+        String trimmedEmail = recipientEmail.trim();
+        String bodyHtml = renderOrganizationOnboardingEmailHtml(
+                organizationName,
+                organizationCode,
+                organizationType,
+                organizationStatus,
+                timezone,
+                defaultLanguage,
+                planCode,
+                billingCycle,
+                subscriptionStatus,
+                adminEmployeeCode,
+                adminFirstName,
+                adminLastName,
+                adminEmail != null && !adminEmail.isBlank() ? adminEmail.trim() : trimmedEmail,
+                adminMobile,
+                adminUsername,
+                adminPassword
+        );
+        String subject = resolveOrgSubject(organizationName, organizationCode);
+        String title = (emailProperties.getOrgTitle() != null && !emailProperties.getOrgTitle().isBlank())
+                ? emailProperties.getOrgTitle()
+                : emailProperties.getTitle();
+
+        publishTemplatedEmail(
+                organizationCode,
+                trimmedEmail,
+                title,
+                subject,
+                bodyHtml,
+                "Organization onboarding email for " + organizationCode + " to " + trimmedEmail
+        );
+    }
+
+    /**
+     * Renders the pre-built HTML organization onboarding email template with workspace,
+     * subscription, and primary administrator credentials.
+     */
+    public String renderOrganizationOnboardingEmailHtml(
+            String organizationName,
+            String organizationCode,
+            String organizationType,
+            String organizationStatus,
+            String timezone,
+            String defaultLanguage,
+            String planCode,
+            String billingCycle,
+            String subscriptionStatus,
+            String adminEmployeeCode,
+            String adminFirstName,
+            String adminLastName,
+            String adminEmail,
+            String adminMobile,
+            String adminUsername,
+            String adminPassword
+    ) {
+        String orgPath = (emailProperties.getOrgTemplatePath() != null && !emailProperties.getOrgTemplatePath().isBlank())
+                ? emailProperties.getOrgTemplatePath().trim()
+                : "templates/organization-onboarding-email.html";
+        String templateHtml = loadTemplate(orgPath);
+
+        Map<String, String> tokens = new HashMap<>();
+        tokens.put("{{BRAND_NAME}}", escapeHtml(nullToEmpty(emailProperties.getBrandName())));
+        tokens.put("{{ORG_NAME}}", escapeHtml(nonEmptyOrDash(organizationName)));
+        tokens.put("{{ORG_CODE}}", escapeHtml(nonEmptyOrDash(organizationCode)));
+        tokens.put("{{ORG_TYPE}}", escapeHtml(nonEmptyOrDash(organizationType)));
+        tokens.put("{{ORG_STATUS}}", escapeHtml(nonEmptyOrDash(organizationStatus)));
+        tokens.put("{{TIMEZONE}}", escapeHtml(nonEmptyOrDash(timezone)));
+        tokens.put("{{DEFAULT_LANGUAGE}}", escapeHtml(nonEmptyOrDash(defaultLanguage)));
+        tokens.put("{{PLAN_CODE}}", escapeHtml(nonEmptyOrDash(planCode)));
+        tokens.put("{{BILLING_CYCLE}}", escapeHtml(nonEmptyOrDash(billingCycle)));
+        tokens.put("{{SUBSCRIPTION_STATUS}}", escapeHtml(nonEmptyOrDash(subscriptionStatus)));
+        tokens.put("{{ADMIN_FULL_NAME}}", escapeHtml(resolveFullName(adminFirstName, adminLastName)));
+        tokens.put("{{ADMIN_EMPLOYEE_CODE}}", escapeHtml(nonEmptyOrDash(adminEmployeeCode)));
+        tokens.put("{{ADMIN_USERNAME}}", escapeHtml(nonEmptyOrDash(adminUsername)));
+        tokens.put("{{ADMIN_EMAIL}}", escapeHtml(nonEmptyOrDash(adminEmail)));
+        tokens.put("{{ADMIN_MOBILE}}", escapeHtml(nonEmptyOrDash(adminMobile)));
+        tokens.put("{{ADMIN_PASSWORD}}", escapeHtml(nonEmptyOrDash(adminPassword)));
+        tokens.put("{{LOGIN_URL}}", escapeHtml(sanitizeLink(emailProperties.getLoginUrl())));
+        tokens.put("{{SUPPORT_EMAIL}}", escapeHtml(nullToEmpty(emailProperties.getSupportEmail())));
+        tokens.put("{{CURRENT_YEAR}}", String.valueOf(Year.now().getValue()));
+        return applyTokens(templateHtml, tokens);
     }
 
     /**
@@ -132,6 +243,37 @@ public class EmailService {
         return subject
                 .replace("{{BRAND_NAME}}", nullToEmpty(emailProperties.getBrandName()))
                 .replace("{{FULL_NAME}}", resolveFullName(firstName, lastName));
+    }
+
+    private String resolveOrgSubject(String orgName, String orgCode) {
+        String subject = emailProperties.getOrgOnboardingSubject();
+        if (subject == null || subject.isBlank()) {
+            subject = "Welcome {{ORG_NAME}} ({{ORG_CODE}}) to {{BRAND_NAME}}! Organization & Admin Credentials";
+        }
+        return subject
+                .replace("{{BRAND_NAME}}", nullToEmpty(emailProperties.getBrandName()))
+                .replace("{{ORG_NAME}}", nonEmptyOrDash(orgName))
+                .replace("{{ORG_CODE}}", nonEmptyOrDash(orgCode));
+    }
+
+    private void publishTemplatedEmail(
+            String key,
+            String recipientEmail,
+            String title,
+            String subject,
+            String bodyHtml,
+            String label
+    ) {
+        KafkaEmailEvent payload = KafkaEmailEvent.builder()
+                .To(List.of(recipientEmail))
+                .From(emailProperties.getFrom())
+                .Title(title)
+                .Subject(subject)
+                .FierhubToken(emailProperties.getFierhubToken())
+                .Body(bodyHtml)
+                .build();
+
+        publishToKafka(key, payload, label);
     }
 
     private String loadTemplate(String templatePath) {
