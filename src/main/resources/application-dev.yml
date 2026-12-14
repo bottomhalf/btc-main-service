@@ -70,6 +70,8 @@ routes:
     - /api/auth/v1/regenerateToken
     - /api/auth/v2/generateAccessToken
     - /api/users/register
+    - /api/users/organization/register
+    - /api/user/register
     - /api/organizations/create
 
 # LiveKit configuration

@@ -1,6 +1,8 @@
 package bt.conference.service;
 
 import bt.conference.entity.LoginRefreshToken;
+import bt.conference.entity.Users;
+import bt.conference.jpa.repository.UsersJpaRepository;
 import bt.conference.model.ApplicationConstant;
 import bt.conference.entity.LoginDetail;
 import bt.conference.model.LoginResponse;
@@ -33,6 +35,8 @@ public class AuthenticateService implements IAuthenticateService {
     ProcedureManager dbProcedureManager;
     @Autowired
     JwtService jwtService;
+    @Autowired(required = false)
+    UsersJpaRepository usersJpaRepository;
 
 
     public ApiAuthResponse authenticateUserService(LoginDetail loginDetail) throws Exception {
@@ -82,13 +86,38 @@ public class AuthenticateService implements IAuthenticateService {
                 "btc-conference"
         );
 
+        Users pgUser = null;
+        if (usersJpaRepository != null && userDetail.getUserId() != null && !userDetail.getUserId().isBlank()) {
+            try {
+                long numericUserId = Long.parseLong(userDetail.getUserId().trim());
+                pgUser = usersJpaRepository.findById(numericUserId).orElse(null);
+            } catch (NumberFormatException ignored) {
+                // Non-numeric userId
+            }
+        }
+
+        Long organizationId = userDetail.getOrganizationId() != null
+                ? userDetail.getOrganizationId()
+                : (pgUser != null ? pgUser.getOrganizationId() : null);
+
         LoginResponse loginResponse = LoginResponse.builder()
+                .loginId(userDetail.getLoginId())
                 .token(response.getAccessToken())
                 .firstName(userDetail.getFirstName())
                 .lastName(userDetail.getLastName())
                 .email(userDetail.getEmail())
+                .mobile(userDetail.getMobile() != null ? userDetail.getMobile() : (pgUser != null ? pgUser.getMobile() : null))
                 .userId(userDetail.getUserId())
                 .code(userDetail.getCode())
+                .isActive(userDetail.getIsActive() != null ? userDetail.getIsActive() : (pgUser != null ? pgUser.getIsActive() : null))
+                .organizationId(organizationId)
+                .designation(userDetail.getDesignation() != null ? userDetail.getDesignation() : (pgUser != null ? pgUser.getDesignation() : null))
+                .departmentId(userDetail.getDepartmentId() != null ? userDetail.getDepartmentId() : (pgUser != null ? pgUser.getDepartmentId() : null))
+                .reportingManagerId(userDetail.getReportingManagerId() != null ? userDetail.getReportingManagerId() : (pgUser != null ? pgUser.getReportingManagerId() : null))
+                .joiningDate(userDetail.getJoiningDate() != null ? userDetail.getJoiningDate() : (pgUser != null ? pgUser.getJoiningDate() : null))
+                .employmentType(userDetail.getEmploymentType() != null ? userDetail.getEmploymentType() : (pgUser != null ? pgUser.getEmploymentType() : null))
+                .isOrganizationAdmin(userDetail.getIsOrganizationAdmin() != null ? userDetail.getIsOrganizationAdmin() : (pgUser != null ? pgUser.getIsOrganizationAdmin() : null))
+                .gender(userDetail.getGender() != null ? userDetail.getGender() : (pgUser != null ? pgUser.getGender() : null))
                 .build();
 
         dbProcedureManager.execute("sp_login_refresh_token_upsert",

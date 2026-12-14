@@ -15,6 +15,7 @@ import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 
@@ -78,20 +79,72 @@ public class Users {
     private String employeeCode;
 
     @Transient
+    @Column(name = "\"fatherName\"", length = 250)
+    private String fatherName;
+
+    @Transient
+    @Column(name = "\"motherName\"", length = 250)
+    private String motherName;
+
+    @Transient
     @Column(name = "mobile", length = 50)
     private String mobile;
+
+    @Transient
+    @Column(name = "\"alternateNumber\"", length = 50)
+    private String alternateNumber;
+
+    @Transient
+    @Column(name = "address", length = 255)
+    private String address;
+
+    @Transient
+    @Column(name = "city", length = 150)
+    private String city;
 
     @Transient
     @Column(name = "\"pinCode\"")
     private Integer pinCode;
 
     @Transient
+    @Column(name = "state", length = 150)
+    private String state;
+
+    @Transient
+    @Column(name = "country", length = 150)
+    private String country;
+
+    @Transient
     @Column(name = "\"roleId\"")
     private Integer roleId;
 
     @Transient
+    @Column(name = "designation", length = 150)
+    private String designation;
+
+    @Transient
+    @Column(name = "\"departmentId\"")
+    private Long departmentId;
+
+    @Transient
+    @Column(name = "\"reportingManagerId\"")
+    private Long reportingManagerId;
+
+    @Transient
+    @Column(name = "\"joiningDate\"")
+    private LocalDate joiningDate;
+
+    @Transient
+    @Column(name = "\"employmentType\"", length = 30)
+    private String employmentType;
+
+    @Transient
     @Column(name = "\"isOrganizationAdmin\"", nullable = false)
     private Boolean isOrganizationAdmin;
+
+    @Transient
+    @Column(name = "\"dateOfBirth\"")
+    private LocalDate dateOfBirth;
 
     @Transient
     @Column(name = "gender", length = 5)
@@ -100,6 +153,14 @@ public class Users {
     @Transient
     @Column(name = "\"maritalStatus\"")
     private Boolean maritalStatus;
+
+    @Transient
+    @Column(name = "\"religionId\"")
+    private Integer religionId;
+
+    @Transient
+    @Column(name = "nationality", length = 100)
+    private String nationality;
 
     @Transient
     @Column(name = "\"isActive\"")

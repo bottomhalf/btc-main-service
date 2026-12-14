@@ -6,4 +6,5 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface CalendarsRepository extends JpaRepository<Calendars, Long> {
+    boolean existsByOwnerUserIdAndIsDefaultTrue(Long ownerUserId);
 }

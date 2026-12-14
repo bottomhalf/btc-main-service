@@ -200,7 +200,7 @@ public class OrganizationService {
                 .map(this::assembleSummaryResponse)
                 .toList();
 
-        return PagedResponse.of(items, page.getTotalPages(), safePage, safeSize);
+        return PagedResponse.of(items, page.getTotalElements(), safePage, safeSize);
     }
 
     public OrganizationResponse getOrganizationById(Long organizationId) {

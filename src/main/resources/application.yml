@@ -22,6 +22,7 @@ routes:
     - /api/meeting/validateMeetingById
     - /api/meeting/validateMeetingIdPassCode
     - /api/users/register
+    - /api/users/organization/register
     - /api/user/register
 
 # Search settings
