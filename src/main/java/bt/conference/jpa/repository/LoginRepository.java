@@ -10,5 +10,7 @@ import java.util.Optional;
 public interface LoginRepository extends JpaRepository<Login, Long> {
     boolean existsByEmailIgnoreCase(String email);
 
+    boolean existsByMobile(String mobile);
+
     Optional<Login> findFirstByUserId(Long userId);
 }

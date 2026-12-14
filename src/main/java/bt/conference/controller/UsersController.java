@@ -32,7 +32,7 @@ public class UsersController {
 
     /**
      * Update an existing user (updates both PostgreSQL and MongoDB)
-     * PUT /api/users/update | /api/user/update
+     * PUT /api/user/update | /api/user/update
      */
     @PutMapping("/update")
     public BaseResponse updateUser(@RequestBody UpdateUserRequest request) throws Exception {

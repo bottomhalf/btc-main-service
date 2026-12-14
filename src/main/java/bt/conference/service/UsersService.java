@@ -458,11 +458,12 @@ public class UsersService {
     }
 
     /**
-     * Register or update a user under an organization across PostgreSQL (users, login,
+     * Register a new user under an organization across PostgreSQL (users, login,
      * departments, employee ID history, user roles, calendar) and MongoDB (users).
-     * Validates all mandatory organization-onboarding user fields, updates existing records
-     * if matched by userId, email, or mobile, or inserts new ones transactionally, and
-     * publishes an onboarding email to Kafka for newly registered users.
+     * Always ignores any incoming userId/id/employeeCode, generates userId via
+     * PostgreSQL identity, generates employeeCode from organization_employee_id_policies
+     * (prefix + zero-padded userId matching prefixLength/numericLength/totalLength),
+     * and publishes an onboarding email to Kafka.
      */
     public Users registerUser(RegisterUserRequest request) throws Exception {
         ValidatedRegistration registration = validateRegistration(request);
@@ -473,11 +474,7 @@ public class UsersService {
         OffsetDateTime nowUtc = OffsetDateTime.now(ZoneOffset.UTC);
         Date nowDate = Date.from(now);
 
-        AtomicReference<Users> originalMongoUserRef = new AtomicReference<>();
         AtomicReference<String> savedMongoIdRef = new AtomicReference<>();
-        AtomicReference<Boolean> mongoMutatedRef = new AtomicReference<>(false);
-        AtomicBoolean isNewUserRef = new AtomicBoolean(false);
-        AtomicReference<String> temporaryPasswordRef = new AtomicReference<>();
 
         try {
             Users registeredUser = transactionTemplate.execute(status -> {
@@ -489,6 +486,8 @@ public class UsersService {
                     throw new IllegalArgumentException(
                             "Organization is deleted: " + registration.organizationId());
                 }
+
+                ensureNoDuplicateUserForRegistration(registration);
 
                 long resolvedDepartmentId = resolveDepartmentId(
                         registration.organizationId(),
@@ -508,93 +507,58 @@ public class UsersService {
                     }
                 }
 
-                Long existingPgUserId = findMatchingPostgresUserId(
-                        registration.requestedUserId(), registration.email(), registration.mobile());
-                Users pgUser;
-                String resolvedEmployeeCode;
+                Users pgUser = new Users();
+                applyUserFields(pgUser, registration, resolvedDepartmentId, null, nowLocal, true);
+                pgUser = usersJpaRepository.saveAndFlush(pgUser);
+                long generatedUserId = pgUser.getUserId();
 
-                if (existingPgUserId != null) {
-                    pgUser = usersJpaRepository.findById(existingPgUserId)
-                            .orElseThrow(() -> new IllegalStateException(
-                                    "PostgreSQL user disappeared during update: " + existingPgUserId));
-                    resolvedEmployeeCode = resolveEmployeeCodeForUpdate(
-                            registration.organizationId(),
-                            existingPgUserId,
-                            registration.employeeCode(),
-                            pgUser.getEmployeeCode(),
-                            nowUtc
-                    );
-                    applyUserFields(pgUser, registration, resolvedDepartmentId, resolvedEmployeeCode, nowLocal, false);
-                    pgUser = usersJpaRepository.save(pgUser);
-                    log.info("Updated existing user in PostgreSQL with userId: {}", pgUser.getUserId());
-                } else {
-                    if (registration.password() == null || registration.password().isBlank()) {
-                        throw new IllegalArgumentException("password is required for registration");
-                    }
-                    resolvedEmployeeCode = resolveEmployeeCodeForInsert(
-                            registration.organizationId(),
-                            registration.employeeCode(),
-                            registration.code(),
-                            nowUtc
-                    );
-                    pgUser = new Users();
-                    applyUserFields(pgUser, registration, resolvedDepartmentId, resolvedEmployeeCode, nowLocal, true);
-                    pgUser = usersJpaRepository.save(pgUser);
-                    isNewUserRef.set(true);
-
-                    employeeIdHistoryRepository.save(OrganizationEmployeeIdHistory.builder()
-                            .organizationId(registration.organizationId())
-                            .userId(pgUser.getUserId())
-                            .employeeCode(resolvedEmployeeCode)
-                            .assignedAt(nowUtc)
-                            .status("ACTIVE")
-                            .build());
-                    log.info("Inserted new user in PostgreSQL with userId: {}, employeeCode: {}",
-                            pgUser.getUserId(), resolvedEmployeeCode);
+                String generatedEmployeeCode = generateEmployeeCodeFromPolicy(
+                        organization, generatedUserId, nowUtc);
+                if (usersJpaRepository.existsByOrganizationIdAndEmployeeCodeIgnoreCase(
+                        registration.organizationId(), generatedEmployeeCode)
+                        || usersRepository.existsById(generatedEmployeeCode)) {
+                    throw new IllegalStateException(
+                            "Generated employeeCode already exists: " + generatedEmployeeCode);
                 }
 
-                long targetUserId = pgUser.getUserId();
+                pgUser.setEmployeeCode(generatedEmployeeCode);
+                pgUser = usersJpaRepository.save(pgUser);
+
+                employeeIdHistoryRepository.save(OrganizationEmployeeIdHistory.builder()
+                        .organizationId(registration.organizationId())
+                        .userId(generatedUserId)
+                        .employeeCode(generatedEmployeeCode)
+                        .assignedAt(nowUtc)
+                        .status("ACTIVE")
+                        .build());
+                log.info("Inserted new user in PostgreSQL with generated userId: {}, employeeCode: {}",
+                        generatedUserId, generatedEmployeeCode);
 
                 Optional<OrganizationRole> orgRoleOpt = organizationRoleRepository.findById(registration.roleId().longValue());
                 if (orgRoleOpt.isPresent() && registration.organizationId().equals(orgRoleOpt.get().getOrganizationId())) {
-                    OrganizationUserRoleId userRoleId = new OrganizationUserRoleId(targetUserId, orgRoleOpt.get().getRoleId());
+                    OrganizationUserRoleId userRoleId = new OrganizationUserRoleId(generatedUserId, orgRoleOpt.get().getRoleId());
                     if (!organizationUserRoleRepository.existsById(userRoleId)) {
                         organizationUserRoleRepository.save(OrganizationUserRole.builder()
-                                .userId(targetUserId)
+                                .userId(generatedUserId)
                                 .roleId(orgRoleOpt.get().getRoleId())
                                 .assignedAt(nowUtc)
-                                .assignedBy(targetUserId)
+                                .assignedBy(generatedUserId)
                                 .build());
                     }
                 }
 
-                Long existingLoginId = findMatchingPostgresLoginId(
-                        targetUserId, registration.email(), registration.mobile());
-                if (existingLoginId != null) {
-                    Login pgLogin = loginRepository.findById(existingLoginId)
-                            .orElseThrow(() -> new IllegalStateException(
-                                    "PostgreSQL login disappeared during update: " + existingLoginId));
-                    applyLoginFields(pgLogin, targetUserId, registration, nowDate, nowUtc, false);
-                    loginRepository.save(pgLogin);
-                    log.info("Updated existing login in PostgreSQL with loginId: {}", existingLoginId);
-                } else {
-                    if (registration.password() == null || registration.password().isBlank()) {
-                        throw new IllegalArgumentException("password is required for registration");
-                    }
-                    Login pgLogin = new Login();
-                    applyLoginFields(pgLogin, targetUserId, registration, nowDate, nowUtc, true);
-                    pgLogin = loginRepository.save(pgLogin);
-                    temporaryPasswordRef.set(registration.password());
-                    log.info("Inserted new login in PostgreSQL with loginId: {}", pgLogin.getLoginId());
-                }
+                Login pgLogin = new Login();
+                applyLoginFields(pgLogin, generatedUserId, registration, nowDate, nowUtc, true);
+                pgLogin = loginRepository.save(pgLogin);
+                log.info("Inserted new login in PostgreSQL with loginId: {}", pgLogin.getLoginId());
 
-                if (!calendarsRepository.existsByOwnerUserIdAndIsDefaultTrue(targetUserId)) {
+                if (!calendarsRepository.existsByOwnerUserIdAndIsDefaultTrue(generatedUserId)) {
                     String orgTimezone = (organization.getTimezone() != null && !organization.getTimezone().isBlank())
                             ? organization.getTimezone()
                             : "Asia/Kolkata";
                     calendarsRepository.save(Calendars.builder()
                             .organizationId(registration.organizationId())
-                            .ownerUserId(targetUserId)
+                            .ownerUserId(generatedUserId)
                             .calendarName("My Calendar")
                             .calendarType("PERSONAL")
                             .colorHex("#6366f1")
@@ -607,56 +571,24 @@ public class UsersService {
                             .build());
                 }
 
-                String mongoId = registration.requestedMongoId() != null
-                        ? registration.requestedMongoId()
-                        : (resolvedEmployeeCode != null && !resolvedEmployeeCode.isBlank()
-                            ? resolvedEmployeeCode
-                            : String.format("%s%05d", registration.code(), targetUserId));
-
-                Users existingMongoUser = findMatchingMongoUser(
-                        registration.requestedMongoId(), mongoId, registration.email());
-
-                Optional<Users> mongoByUsername = usersRepository.findByUsername(registration.username());
-                if (mongoByUsername.isPresent()
-                        && (existingMongoUser == null || !mongoByUsername.get().getId().equals(existingMongoUser.getId()))) {
-                    throw new IllegalArgumentException("Username is already registered: " + registration.username());
-                }
-
-                Users mongoUserToSave;
-                if (existingMongoUser != null) {
-                    originalMongoUserRef.set(cloneMongoUser(existingMongoUser));
-                    existingMongoUser.setFirstName(registration.firstName());
-                    existingMongoUser.setLastName(registration.lastName());
-                    existingMongoUser.setEmail(registration.email());
-                    existingMongoUser.setStatus(registration.status());
-                    existingMongoUser.setUsername(registration.username());
-                    existingMongoUser.setUpdatedAt(now);
-                    if (registration.mongoAvatarUrl() != null) {
-                        existingMongoUser.setAvatarUrl(registration.mongoAvatarUrl());
-                    }
-                    mongoUserToSave = existingMongoUser;
-                } else {
-                    mongoUserToSave = Users.builder()
-                            .id(mongoId)
-                            .firstName(registration.firstName())
-                            .lastName(registration.lastName())
-                            .email(registration.email())
-                            .createdAt(now)
-                            .updatedAt(now)
-                            .status(registration.status())
-                            .avatarUrl(registration.mongoAvatarUrl() != null ? registration.mongoAvatarUrl() : "")
-                            .username(registration.username())
-                            .build();
-                }
+                Users mongoUserToSave = Users.builder()
+                        .id(generatedEmployeeCode)
+                        .firstName(registration.firstName())
+                        .lastName(registration.lastName())
+                        .email(registration.email())
+                        .createdAt(now)
+                        .updatedAt(now)
+                        .status(registration.status())
+                        .avatarUrl(registration.mongoAvatarUrl() != null ? registration.mongoAvatarUrl() : "")
+                        .username(registration.username())
+                        .build();
 
                 Users savedMongoUser = usersRepository.save(mongoUserToSave);
                 if (savedMongoUser == null || savedMongoUser.getId() == null) {
                     throw new IllegalStateException("Failed to persist user in MongoDB");
                 }
                 savedMongoIdRef.set(savedMongoUser.getId());
-                mongoMutatedRef.set(true);
-                log.info("{} Users in MongoDB with id: {}",
-                        existingMongoUser != null ? "Updated" : "Inserted", savedMongoUser.getId());
+                log.info("Inserted Users in MongoDB with id: {}", savedMongoUser.getId());
 
                 savedMongoUser.setUserId(pgUser.getUserId());
                 savedMongoUser.setOrganizationId(pgUser.getOrganizationId());
@@ -674,33 +606,25 @@ public class UsersService {
                 throw new IllegalStateException("Registration transaction returned no user");
             }
 
-            if (isNewUserRef.get() && temporaryPasswordRef.get() != null) {
-                emailService.sendOnboardingEmail(
-                        registration.email(),
-                        registeredUser.getId(),
-                        registration.firstName(),
-                        registration.lastName(),
-                        registration.mobile(),
-                        registeredUser.getUsername(),
-                        temporaryPasswordRef.get()
-                );
-            }
+            emailService.sendOnboardingEmail(
+                    registration.email(),
+                    registeredUser.getEmployeeCode(),
+                    registration.firstName(),
+                    registration.lastName(),
+                    registration.mobile(),
+                    registeredUser.getUsername(),
+                    registration.password()
+            );
 
             return registeredUser;
         } catch (IllegalArgumentException ex) {
             throw ex;
         } catch (Exception ex) {
-            if (Boolean.TRUE.equals(mongoMutatedRef.get())) {
-                Users originalMongoUser = originalMongoUserRef.get();
-                String savedMongoId = savedMongoIdRef.get();
+            String savedMongoId = savedMongoIdRef.get();
+            if (savedMongoId != null) {
                 try {
-                    if (originalMongoUser != null) {
-                        usersRepository.save(originalMongoUser);
-                        log.warn("Reverted MongoDB user {} to original state after transaction failure", originalMongoUser.getId());
-                    } else if (savedMongoId != null) {
-                        usersRepository.deleteById(savedMongoId);
-                        log.warn("Deleted newly inserted MongoDB user {} after transaction failure", savedMongoId);
-                    }
+                    usersRepository.deleteById(savedMongoId);
+                    log.warn("Deleted newly inserted MongoDB user {} after transaction failure", savedMongoId);
                 } catch (Exception rollbackEx) {
                     log.error("Failed to revert MongoDB user " + savedMongoId, rollbackEx);
                 }
@@ -719,18 +643,6 @@ public class UsersService {
             throw new IllegalArgumentException("organizationId is required and must be a positive number");
         }
         Long organizationId = request.getOrganizationId();
-
-        Long requestedUserId = request.getUserId();
-        String requestedMongoId = trimToNull(request.getId(), 50);
-        if (requestedUserId == null && requestedMongoId != null) {
-            long extracted = extractNumericUserId(requestedMongoId);
-            if (extracted > 0) {
-                requestedUserId = extracted;
-            }
-        }
-        if (requestedUserId != null && requestedUserId <= 0) {
-            requestedUserId = null;
-        }
 
         String firstName = validateNameField(request.getFirstName(), "firstName");
         String lastName = validateNameField(request.getLastName(), "lastName");
@@ -761,7 +673,7 @@ public class UsersService {
         Boolean isActive = request.getIsActive();
 
         String username = requireText(request.getUsername(), "username", 150);
-        String password = validateOptionalMaxLength(request.getPassword(), "password", 100);
+        String password = requireText(request.getPassword(), "password", 100);
         String code = validateLoginCode(request.getCode());
 
         if (request.getIsAccountConfig() == null) {
@@ -774,11 +686,7 @@ public class UsersService {
         }
         Boolean mfaEnabled = request.getMfaEnabled();
 
-        // Optional fields validation
-        String employeeCode = trimToNull(request.getEmployeeCode(), 50);
-        if (employeeCode != null) {
-            employeeCode = employeeCode.toUpperCase(Locale.ROOT);
-        }
+        // Optional fields validation (userId, id, and employeeCode are always generated and ignored)
         String fatherName = validateOptionalMaxLength(request.getFatherName(), "fatherName", 250);
         String motherName = validateOptionalMaxLength(request.getMotherName(), "motherName", 250);
         String alternateNumber = validateMobile(request.getAlternateNumber(), "alternateNumber", false);
@@ -824,10 +732,7 @@ public class UsersService {
         String mongoAvatarUrl = explicitAvatarUrl != null ? explicitAvatarUrl : explicitImageURL;
 
         return new ValidatedRegistration(
-                requestedUserId,
-                requestedMongoId,
                 organizationId,
-                employeeCode,
                 firstName,
                 lastName,
                 fatherName,
@@ -889,83 +794,90 @@ public class UsersService {
                         .build()).getDepartmentId());
     }
 
-    private String resolveEmployeeCodeForInsert(
-            Long organizationId, String requestedEmployeeCode, String loginCode, OffsetDateTime nowUtc) {
-        Optional<OrganizationEmployeeIdPolicy> policyOpt = employeeIdPolicyRepository.findByOrganizationId(organizationId);
-
-        if (requestedEmployeeCode != null) {
-            if (usersJpaRepository.existsByOrganizationIdAndEmployeeCodeIgnoreCase(organizationId, requestedEmployeeCode)) {
-                throw new IllegalArgumentException(
-                        "Employee code " + requestedEmployeeCode + " already exists in organizationId: " + organizationId);
-            }
-            policyOpt.ifPresent(policy -> advancePolicySequenceIfMatched(policy, requestedEmployeeCode, nowUtc));
-            return requestedEmployeeCode;
+    private void ensureNoDuplicateUserForRegistration(ValidatedRegistration reg) {
+        if (usersJpaRepository.existsByEmailIgnoreCase(reg.email())
+                || loginRepository.existsByEmailIgnoreCase(reg.email())
+                || usersRepository.findByEmail(reg.email()).isPresent()) {
+            throw new IllegalArgumentException("User already exists with email: " + reg.email());
         }
+        if (usersJpaRepository.existsByMobile(reg.mobile())
+                || loginRepository.existsByMobile(reg.mobile())) {
+            throw new IllegalArgumentException("User already exists with mobile: " + reg.mobile());
+        }
+        if (usersRepository.findByUsername(reg.username()).isPresent()) {
+            throw new IllegalArgumentException("Username is already registered: " + reg.username());
+        }
+    }
+
+    /**
+     * Generates employeeCode aligned with generated userId, organizationCode, and
+     * organization_employee_id_policies (prefix, prefixLength, numericLength, totalLength).
+     * Example: prefix="BTS" (prefixLength=3), numericLength=5, totalLength=8, userId=67 -> "BTS00067".
+     */
+    private String generateEmployeeCodeFromPolicy(Organization organization, long generatedUserId, OffsetDateTime nowUtc) {
+        String orgCode = (organization.getOrganizationCode() != null && !organization.getOrganizationCode().isBlank())
+                ? organization.getOrganizationCode().trim().toUpperCase(Locale.ROOT)
+                : DEFAULT_USER_CODE;
+
+        Optional<OrganizationEmployeeIdPolicy> policyOpt =
+                employeeIdPolicyRepository.findByOrganizationId(organization.getOrganizationId());
+
+        String prefix;
+        int prefixLength;
+        int numericLength;
+        int totalLength;
 
         if (policyOpt.isPresent()) {
             OrganizationEmployeeIdPolicy policy = policyOpt.get();
-            long seq = policy.getNextNumber() != null ? policy.getNextNumber() : 1L;
-            int numericLen = policy.getNumericLength() != null ? policy.getNumericLength() : 5;
-            String prefix = policy.getPrefix() != null ? policy.getPrefix() : "";
-            String sep = policy.getSeparator() != null ? policy.getSeparator() : "";
-            String candidate = prefix + sep + String.format("%0" + numericLen + "d", seq);
-            while (usersJpaRepository.existsByOrganizationIdAndEmployeeCodeIgnoreCase(organizationId, candidate)) {
-                seq++;
-                candidate = prefix + sep + String.format("%0" + numericLen + "d", seq);
+            prefix = (policy.getPrefix() != null && !policy.getPrefix().isBlank())
+                    ? policy.getPrefix().trim().toUpperCase(Locale.ROOT)
+                    : orgCode;
+            prefixLength = (policy.getPrefixLength() != null && policy.getPrefixLength() >= 0)
+                    ? policy.getPrefixLength()
+                    : prefix.length();
+            if (prefix.length() > prefixLength && prefixLength > 0) {
+                prefix = prefix.substring(0, prefixLength);
+            } else if (prefix.length() != prefixLength) {
+                prefixLength = prefix.length();
             }
-            policy.setNextNumber(seq + 1);
-            policy.setUpdatedAt(nowUtc);
-            employeeIdPolicyRepository.save(policy);
-            return candidate;
+
+            numericLength = (policy.getNumericLength() != null && policy.getNumericLength() > 0)
+                    ? policy.getNumericLength()
+                    : 5;
+            totalLength = (policy.getTotalLength() != null && policy.getTotalLength() > 0)
+                    ? policy.getTotalLength()
+                    : (prefixLength + numericLength);
+
+            if (prefixLength + numericLength != totalLength) {
+                numericLength = Math.max(1, totalLength - prefixLength);
+            }
+
+            long nextSeq = policy.getNextNumber() != null ? policy.getNextNumber() : 1L;
+            if (generatedUserId >= nextSeq) {
+                policy.setNextNumber(generatedUserId + 1);
+                policy.setUpdatedAt(nowUtc);
+                employeeIdPolicyRepository.save(policy);
+            }
+        } else {
+            prefix = orgCode;
+            prefixLength = prefix.length();
+            numericLength = Math.max(5, 8 - prefixLength);
+            totalLength = prefixLength + numericLength;
         }
 
-        long nextSeq = 1L;
-        String candidate = loginCode + String.format("%05d", nextSeq);
-        while (usersJpaRepository.existsByOrganizationIdAndEmployeeCodeIgnoreCase(organizationId, candidate)) {
-            nextSeq++;
-            candidate = loginCode + String.format("%05d", nextSeq);
+        String numericPart = String.format("%0" + numericLength + "d", generatedUserId);
+        if (numericPart.length() > numericLength) {
+            throw new IllegalStateException(
+                    "Generated userId " + generatedUserId + " exceeds policy numericLength " + numericLength);
         }
-        return candidate;
-    }
 
-    private String resolveEmployeeCodeForUpdate(
-            Long organizationId, long existingUserId, String requestedEmployeeCode, String currentEmployeeCode, OffsetDateTime nowUtc) {
-        if (requestedEmployeeCode != null) {
-            if (usersJpaRepository.existsByOrganizationIdAndEmployeeCodeIgnoreCaseAndUserIdNot(
-                    organizationId, requestedEmployeeCode, existingUserId)) {
-                throw new IllegalArgumentException(
-                        "Employee code " + requestedEmployeeCode + " is already assigned to another user in organizationId: " + organizationId);
-            }
-            employeeIdPolicyRepository.findByOrganizationId(organizationId)
-                    .ifPresent(policy -> advancePolicySequenceIfMatched(policy, requestedEmployeeCode, nowUtc));
-            return requestedEmployeeCode;
+        String employeeCode = prefix + numericPart;
+        if (employeeCode.length() != totalLength) {
+            throw new IllegalStateException(
+                    "Generated employeeCode '" + employeeCode + "' length (" + employeeCode.length()
+                            + ") does not match policy totalLength (" + totalLength + ")");
         }
-        if (currentEmployeeCode != null && !currentEmployeeCode.isBlank()) {
-            return currentEmployeeCode;
-        }
-        return resolveEmployeeCodeForInsert(organizationId, null, DEFAULT_USER_CODE, nowUtc);
-    }
-
-    private void advancePolicySequenceIfMatched(
-            OrganizationEmployeeIdPolicy policy, String employeeCode, OffsetDateTime nowUtc) {
-        String prefix = policy.getPrefix() != null ? policy.getPrefix() : "";
-        String sep = policy.getSeparator() != null ? policy.getSeparator() : "";
-        String fullPrefix = prefix + sep;
-        if (employeeCode.startsWith(fullPrefix) && employeeCode.length() > fullPrefix.length()) {
-            String suffix = employeeCode.substring(fullPrefix.length());
-            if (suffix.chars().allMatch(Character::isDigit)) {
-                try {
-                    long num = Long.parseLong(suffix);
-                    if (policy.getNextNumber() == null || num >= policy.getNextNumber()) {
-                        policy.setNextNumber(num + 1);
-                        policy.setUpdatedAt(nowUtc);
-                        employeeIdPolicyRepository.save(policy);
-                    }
-                } catch (NumberFormatException ignored) {
-                    // Ignore non-numeric or overflow suffix
-                }
-            }
-        }
+        return employeeCode;
     }
 
     private void applyUserFields(
@@ -1149,28 +1061,6 @@ public class UsersService {
         }
     }
 
-    private Long findMatchingPostgresUserId(Long userId, String email, String mobile) {
-        List<Long> matches;
-        if (userId != null) {
-            String sql = """
-                    SELECT DISTINCT "userId" FROM users
-                    WHERE "userId" = ? OR LOWER(email) = ? OR mobile = ?
-                    """;
-            matches = jdbcTemplate.queryForList(sql, Long.class, userId, email, mobile);
-        } else {
-            String sql = """
-                    SELECT DISTINCT "userId" FROM users
-                    WHERE LOWER(email) = ? OR mobile = ?
-                    """;
-            matches = jdbcTemplate.queryForList(sql, Long.class, email, mobile);
-        }
-        if (matches.size() > 1) {
-            throw new IllegalArgumentException(
-                    "Conflicting PostgreSQL user records found for the provided userId, email, and mobile");
-        }
-        return matches.isEmpty() ? null : matches.get(0);
-    }
-
     private Long findMatchingPostgresLoginId(long userId, String email, String mobile) {
         String sql = """
                 SELECT DISTINCT "loginId" FROM login
@@ -1201,10 +1091,7 @@ public class UsersService {
     }
 
     private record ValidatedRegistration(
-            Long requestedUserId,
-            String requestedMongoId,
             Long organizationId,
-            String employeeCode,
             String firstName,
             String lastName,
             String fatherName,
@@ -1494,400 +1381,117 @@ public class UsersService {
      */
     public Users updateUser(UpdateUserRequest request) throws Exception {
         if (request == null) {
-            throw new Exception("Request body cannot be null");
+            throw new IllegalArgumentException("Request body cannot be null");
+        }
+        if (request.getOrganizationId() == null || request.getOrganizationId() <= 0) {
+            throw new IllegalArgumentException("organizationId is required and must be a positive number");
+        }
+        if (request.getUserId() == null || request.getUserId() <= 0) {
+            throw new IllegalArgumentException("userId is mandatory for updating a user and must not be null, empty, or 0");
+        }
+        String cleanEmployeeCode = trimToNull(request.getEmployeeCode(), 50);
+        if (cleanEmployeeCode == null || "0".equals(cleanEmployeeCode)) {
+            throw new IllegalArgumentException("employeeCode is mandatory for updating a user and must not be null, empty, or 0");
         }
 
-        String reqId = (request.getId() != null && !request.getId().trim().isEmpty()) ? request.getId().trim() : null;
-        String reqEmail = (request.getEmail() != null && !request.getEmail().trim().isEmpty()) ? request.getEmail().trim().toLowerCase() : null;
-        Long reqUserId = (request.getUserId() != null && request.getUserId() > 0) ? request.getUserId() : null;
+        Users existingPg = usersJpaRepository.findById(request.getUserId())
+                .orElseThrow(() -> new IllegalArgumentException("User not found with userId: " + request.getUserId()));
 
-        long numericUserId = 0L;
-        if (reqUserId != null) {
-            numericUserId = reqUserId;
-        } else if (reqId != null) {
-            numericUserId = extractNumericUserId(reqId);
+        String resolvedEmail = trimToNull(request.getEmail(), 150);
+        if (resolvedEmail == null) {
+            resolvedEmail = existingPg.getEmail();
+        }
+        String resolvedMobile = trimToNull(request.getMobile(), 50);
+        if (resolvedMobile == null) {
+            resolvedMobile = existingPg.getMobile();
         }
 
-        // 1. Check MongoDB user
-        Users mongoUser = null;
-        if (reqId != null) {
-            mongoUser = usersRepository.findById(reqId).orElse(null);
-        }
-        if (mongoUser == null && reqEmail != null) {
-            mongoUser = usersRepository.findByEmail(reqEmail).orElse(null);
-        }
-        if (mongoUser == null && numericUserId > 0) {
-            String formattedId = String.format("BOT%05d", numericUserId);
-            mongoUser = usersRepository.findById(formattedId).orElse(null);
-        }
+        Long existingLoginId = findMatchingPostgresLoginId(existingPg.getUserId(), resolvedEmail, resolvedMobile);
+        Login existingLogin = existingLoginId != null ? loginRepository.findById(existingLoginId).orElse(null) : null;
 
-        if (mongoUser != null && numericUserId <= 0) {
-            numericUserId = extractNumericUserId(mongoUser.getId());
-        }
+        Users existingMongo = findMatchingMongoUser(
+                trimToNull(request.getId(), 50),
+                cleanEmployeeCode.toUpperCase(Locale.ROOT),
+                resolvedEmail != null ? resolvedEmail.toLowerCase(Locale.ROOT) : null
+        );
 
-        // 2. Check MySQL user (users table)
-        UserDetail existingUserDetail = null;
-        if (numericUserId > 0) {
-            existingUserDetail = findUserDetailById(numericUserId);
+        String resolvedDepartment = trimToNull(request.getDepartment(), 150);
+        if (resolvedDepartment == null && existingPg.getDepartmentId() != null) {
+            resolvedDepartment = organizationDepartmentRepository.findById(existingPg.getDepartmentId())
+                    .map(OrganizationDepartment::getDepartmentName)
+                    .orElse(null);
         }
-        if (existingUserDetail == null && reqEmail != null) {
-            existingUserDetail = findUserDetailByEmail(reqEmail);
-            if (existingUserDetail != null) {
-                numericUserId = existingUserDetail.getUserId();
-            }
-        }
-        if (existingUserDetail == null && mongoUser != null && mongoUser.getEmail() != null && !mongoUser.getEmail().trim().isEmpty()) {
-            existingUserDetail = findUserDetailByEmail(mongoUser.getEmail().trim().toLowerCase());
-            if (existingUserDetail != null) {
-                numericUserId = existingUserDetail.getUserId();
-            }
+        if (resolvedDepartment == null) {
+            resolvedDepartment = "General";
         }
 
-        // 3. Check MySQL login (login table)
-        Login existingLogin = null;
-        if (numericUserId > 0) {
-            existingLogin = findLoginByUserId(numericUserId);
+        String resolvedUsername = trimToNull(request.getUsername(), 150);
+        if (resolvedUsername == null && existingMongo != null) {
+            resolvedUsername = existingMongo.getUsername();
         }
-        if (existingLogin == null && reqEmail != null) {
-            existingLogin = findLoginByEmail(reqEmail);
-            if (existingLogin != null && numericUserId <= 0) {
-                numericUserId = existingLogin.getUserId();
-            }
-        }
-
-        // Re-check MongoDB with MySQL user details if mongoUser was not found initially
-        if (mongoUser == null && existingUserDetail != null) {
-            mongoUser = usersRepository.findById(String.format("BOT%05d", existingUserDetail.getUserId())).orElse(null);
-            if (mongoUser == null && existingUserDetail.getEmail() != null && !existingUserDetail.getEmail().trim().isEmpty()) {
-                mongoUser = usersRepository.findByEmail(existingUserDetail.getEmail().trim().toLowerCase()).orElse(null);
-            }
-        }
-        if (mongoUser == null && existingLogin != null) {
-            mongoUser = usersRepository.findById(String.format("BOT%05d", existingLogin.getUserId())).orElse(null);
-            if (mongoUser == null && existingLogin.getEmail() != null && !existingLogin.getEmail().trim().isEmpty()) {
-                mongoUser = usersRepository.findByEmail(existingLogin.getEmail().trim().toLowerCase()).orElse(null);
-            }
+        if (resolvedUsername == null) {
+            String f = trimToNull(request.getFirstName(), 150);
+            if (f == null) f = existingPg.getFirstName();
+            String l = trimToNull(request.getLastName(), 150);
+            if (l == null) l = existingPg.getLastName();
+            resolvedUsername = (f != null ? f.toLowerCase(Locale.ROOT) : "user")
+                    + "." + (l != null && !l.isBlank() ? l.toLowerCase(Locale.ROOT) : "user");
         }
 
-        // Validation: at least one existing record or sufficient info to create
-        if (mongoUser == null && existingUserDetail == null && existingLogin == null) {
-            boolean hasEmail = reqEmail != null && !reqEmail.isEmpty();
-            boolean hasName = request.getFirstName() != null && !request.getFirstName().trim().isEmpty();
-            if (!hasEmail && !hasName) {
-                throw new Exception("User not found. Please provide a valid id, userId, or email.");
-            }
+        String resolvedStatus = trimToNull(request.getStatus(), 30);
+        if (resolvedStatus == null) {
+            resolvedStatus = existingPg.getStatus() != null ? existingPg.getStatus() : "ACTIVE";
         }
 
-        // Ensure numericUserId is determined
-        if (numericUserId <= 0) {
-            numericUserId = dbManager.nextLongPrimaryKey(UserDetail.class);
+        String resolvedCode = trimToNull(request.getCode(), 5);
+        if (resolvedCode == null && existingLogin != null) {
+            resolvedCode = existingLogin.getCode();
+        }
+        if (resolvedCode == null) {
+            resolvedCode = DEFAULT_USER_CODE;
         }
 
-        Date utilDate = new Date();
-        Timestamp timestamp = new Timestamp(utilDate.getTime());
-        Instant now = Instant.now();
+        RegisterUserRequest registerRequest = RegisterUserRequest.builder()
+                .id(trimToNull(request.getId(), 50))
+                .userId(request.getUserId())
+                .organizationId(request.getOrganizationId())
+                .employeeCode(cleanEmployeeCode.toUpperCase(Locale.ROOT))
+                .firstName(trimToNull(request.getFirstName(), 150) != null ? request.getFirstName() : existingPg.getFirstName())
+                .lastName(request.getLastName() != null ? request.getLastName() : (existingPg.getLastName() != null ? existingPg.getLastName() : ""))
+                .fatherName(request.getFatherName() != null ? request.getFatherName() : existingPg.getFatherName())
+                .motherName(request.getMotherName() != null ? request.getMotherName() : existingPg.getMotherName())
+                .email(resolvedEmail)
+                .mobile(resolvedMobile)
+                .alternateNumber(request.getAlternateNumber() != null ? request.getAlternateNumber() : existingPg.getAlternateNumber())
+                .address(request.getAddress() != null ? request.getAddress() : existingPg.getAddress())
+                .city(request.getCity() != null ? request.getCity() : existingPg.getCity())
+                .pinCode(request.getPinCode() != null ? request.getPinCode() : existingPg.getPinCode())
+                .state(request.getState() != null ? request.getState() : existingPg.getState())
+                .country(request.getCountry() != null ? request.getCountry() : existingPg.getCountry())
+                .roleId(request.getRoleId() != null ? request.getRoleId() : (existingPg.getRoleId() != null ? existingPg.getRoleId() : 4))
+                .designation(request.getDesignation() != null ? request.getDesignation() : existingPg.getDesignation())
+                .departmentId(request.getDepartmentId() != null ? request.getDepartmentId() : existingPg.getDepartmentId())
+                .department(resolvedDepartment)
+                .reportingManagerId(request.getReportingManagerId() != null ? request.getReportingManagerId() : existingPg.getReportingManagerId())
+                .joiningDate(request.getJoiningDate() != null ? request.getJoiningDate() : (existingPg.getJoiningDate() != null ? existingPg.getJoiningDate().toString() : null))
+                .employmentType(request.getEmploymentType() != null ? request.getEmploymentType() : existingPg.getEmploymentType())
+                .isOrganizationAdmin(request.getIsOrganizationAdmin() != null ? request.getIsOrganizationAdmin() : Boolean.TRUE.equals(existingPg.getIsOrganizationAdmin()))
+                .status(resolvedStatus)
+                .dateOfBirth(request.getDateOfBirth() != null ? request.getDateOfBirth() : (existingPg.getDateOfBirth() != null ? existingPg.getDateOfBirth().toString() : null))
+                .gender(request.getGender() != null ? request.getGender() : existingPg.getGender())
+                .maritalStatus(request.getMaritalStatus() != null ? request.getMaritalStatus() : existingPg.getMaritalStatus())
+                .religionId(request.getReligionId() != null ? request.getReligionId() : existingPg.getReligionId())
+                .nationality(request.getNationality() != null ? request.getNationality() : existingPg.getNationality())
+                .isActive(request.getIsActive() != null ? request.getIsActive() : (existingPg.getIsActive() != null ? existingPg.getIsActive() : Boolean.TRUE))
+                .imageURL(request.getImageURL() != null ? request.getImageURL() : existingPg.getImageURL())
+                .avatarUrl(request.getAvatarUrl() != null ? request.getAvatarUrl() : (existingMongo != null ? existingMongo.getAvatarUrl() : existingPg.getImageURL()))
+                .username(resolvedUsername)
+                .password(request.getPassword())
+                .code(resolvedCode)
+                .isAccountConfig(request.getIsAccountConfig() != null ? request.getIsAccountConfig() : (existingLogin != null && existingLogin.getIsAccountConfig() != null ? existingLogin.getIsAccountConfig() : Boolean.TRUE))
+                .mfaEnabled(request.getMfaEnabled() != null ? request.getMfaEnabled() : (existingLogin != null && existingLogin.getMfaEnabled() != null ? existingLogin.getMfaEnabled() : Boolean.FALSE))
+                .build();
 
-        // Snapshots of original state for rollback
-        Users originalMongoUser = cloneMongoUser(mongoUser);
-        UserDetail originalUserDetail = cloneUserDetail(existingUserDetail);
-        Login originalLogin = cloneLogin(existingLogin);
-
-        boolean mongoMutated = false;
-        boolean userDetailMutated = false;
-        boolean loginMutated = false;
-
-        String savedMongoId = (mongoUser != null && mongoUser.getId() != null && !mongoUser.getId().trim().isEmpty())
-                ? mongoUser.getId().trim()
-                : (reqId != null ? reqId : String.format("BOT%05d", numericUserId));
-        Long savedLoginId = (existingLogin != null) ? existingLogin.getLoginId() : null;
-
-        try {
-            // 1. MongoDB users collection: if not exists create user record, else update
-            if (mongoUser == null) {
-                String firstName = request.getFirstName() != null && !request.getFirstName().trim().isEmpty()
-                        ? request.getFirstName().trim()
-                        : (existingUserDetail != null && existingUserDetail.getFirstName() != null ? existingUserDetail.getFirstName() : "");
-                String lastName = request.getLastName() != null
-                        ? request.getLastName().trim()
-                        : (existingUserDetail != null && existingUserDetail.getLastName() != null ? existingUserDetail.getLastName() : "");
-                String email = reqEmail != null
-                        ? reqEmail
-                        : (existingUserDetail != null && existingUserDetail.getEmail() != null ? existingUserDetail.getEmail().toLowerCase() : "");
-                String avatarUrl = request.getAvatarUrl() != null
-                        ? request.getAvatarUrl()
-                        : (existingUserDetail != null && existingUserDetail.getImageURL() != null ? existingUserDetail.getImageURL() : "");
-
-                String username;
-                if (request.getUsername() != null && !request.getUsername().trim().isEmpty()) {
-                    username = request.getUsername().trim();
-                } else if (!lastName.isEmpty()) {
-                    username = firstName + "_" + lastName;
-                } else {
-                    username = firstName;
-                }
-
-                String status;
-                if (request.getStatus() != null && !request.getStatus().trim().isEmpty()) {
-                    status = request.getStatus();
-                } else if (request.getIsActive() != null) {
-                    status = request.getIsActive() ? "ACTIVE" : "INACTIVE";
-                } else if (existingUserDetail != null) {
-                    status = existingUserDetail.isActive() ? "ACTIVE" : "INACTIVE";
-                } else {
-                    status = "ACTIVE";
-                }
-
-                mongoUser = Users.builder()
-                        .id(savedMongoId)
-                        .firstName(firstName)
-                        .lastName(lastName)
-                        .email(email)
-                        .username(username)
-                        .avatarUrl(avatarUrl)
-                        .status(status)
-                        .createdAt(now)
-                        .updatedAt(now)
-                        .build();
-
-                mongoUser = usersRepository.save(mongoUser);
-                mongoMutated = true;
-                savedMongoId = mongoUser.getId();
-                log.info("Created Users in MongoDB with id: {}", savedMongoId);
-            } else {
-                if (request.getFirstName() != null && !request.getFirstName().trim().isEmpty()) {
-                    mongoUser.setFirstName(request.getFirstName().trim());
-                }
-                if (request.getLastName() != null) {
-                    mongoUser.setLastName(request.getLastName().trim());
-                }
-                if (reqEmail != null) {
-                    mongoUser.setEmail(reqEmail);
-                }
-                if (request.getUsername() != null && !request.getUsername().trim().isEmpty()) {
-                    mongoUser.setUsername(request.getUsername().trim());
-                } else if (request.getFirstName() != null || request.getLastName() != null) {
-                    String first = mongoUser.getFirstName() != null ? mongoUser.getFirstName() : "";
-                    String last = mongoUser.getLastName() != null ? mongoUser.getLastName() : "";
-                    if (!last.isEmpty()) {
-                        mongoUser.setUsername(first + "_" + last);
-                    } else {
-                        mongoUser.setUsername(first);
-                    }
-                }
-                if (request.getAvatarUrl() != null) {
-                    mongoUser.setAvatarUrl(request.getAvatarUrl());
-                }
-                if (request.getStatus() != null) {
-                    mongoUser.setStatus(request.getStatus());
-                } else if (request.getIsActive() != null) {
-                    mongoUser.setStatus(request.getIsActive() ? "ACTIVE" : "INACTIVE");
-                }
-                mongoUser.setUpdatedAt(now);
-
-                mongoUser = usersRepository.save(mongoUser);
-                mongoMutated = true;
-                savedMongoId = mongoUser.getId();
-                log.info("Updated Users in MongoDB for id: {}", mongoUser.getId());
-            }
-
-            // 2. MySQL users table (UserDetail): if exists then update, else create new
-            if (existingUserDetail != null) {
-                if (request.getFirstName() != null && !request.getFirstName().trim().isEmpty()) {
-                    existingUserDetail.setFirstName(request.getFirstName().trim());
-                }
-                if (request.getLastName() != null) {
-                    existingUserDetail.setLastName(request.getLastName().trim());
-                }
-                if (request.getMobile() != null) {
-                    existingUserDetail.setMobile(request.getMobile().trim());
-                }
-                if (reqEmail != null) {
-                    existingUserDetail.setEmail(reqEmail);
-                }
-                if (request.getAvatarUrl() != null) {
-                    existingUserDetail.setImageURL(request.getAvatarUrl());
-                }
-                if (request.getAddress() != null) {
-                    existingUserDetail.setAddress(request.getAddress());
-                }
-                if (request.getCity() != null) {
-                    existingUserDetail.setCity(request.getCity());
-                }
-                if (request.getState() != null) {
-                    existingUserDetail.setState(request.getState());
-                }
-                if (request.getCountry() != null) {
-                    existingUserDetail.setCountry(request.getCountry());
-                }
-                if (request.getPinCode() != null) {
-                    existingUserDetail.setPinCode(request.getPinCode());
-                }
-                if (request.getGender() != null) {
-                    existingUserDetail.setGender(request.getGender());
-                }
-                if (request.getIsActive() != null) {
-                    existingUserDetail.setActive(request.getIsActive());
-                } else if (request.getStatus() != null) {
-                    existingUserDetail.setActive("ACTIVE".equalsIgnoreCase(request.getStatus()));
-                }
-                existingUserDetail.setUpdatedOn(timestamp);
-
-                dbManager.save(existingUserDetail);
-                userDetailMutated = true;
-                log.info("Updated UserDetail in MySQL for userId: {}", existingUserDetail.getUserId());
-            } else {
-                String firstName = request.getFirstName() != null && !request.getFirstName().trim().isEmpty()
-                        ? request.getFirstName().trim()
-                        : (mongoUser != null && mongoUser.getFirstName() != null ? mongoUser.getFirstName() : "");
-                String lastName = request.getLastName() != null
-                        ? request.getLastName().trim()
-                        : (mongoUser != null && mongoUser.getLastName() != null ? mongoUser.getLastName() : "");
-                String email = reqEmail != null
-                        ? reqEmail
-                        : (mongoUser != null && mongoUser.getEmail() != null ? mongoUser.getEmail().toLowerCase() : "");
-                String mobile = request.getMobile() != null ? request.getMobile().trim() : "";
-                String imageURL = request.getAvatarUrl() != null
-                        ? request.getAvatarUrl()
-                        : (mongoUser != null && mongoUser.getAvatarUrl() != null ? mongoUser.getAvatarUrl() : "");
-
-                boolean isActive;
-                if (request.getIsActive() != null) {
-                    isActive = request.getIsActive();
-                } else if (request.getStatus() != null) {
-                    isActive = "ACTIVE".equalsIgnoreCase(request.getStatus());
-                } else if (mongoUser != null && mongoUser.getStatus() != null) {
-                    isActive = "ACTIVE".equalsIgnoreCase(mongoUser.getStatus());
-                } else {
-                    isActive = true;
-                }
-
-                UserDetail newUserDetail = UserDetail.builder()
-                        .userId(numericUserId)
-                        .firstName(firstName)
-                        .lastName(lastName)
-                        .mobile(mobile)
-                        .email(email)
-                        .pinCode(request.getPinCode() != null ? request.getPinCode() : 0)
-                        .roleId(1)
-                        .isActive(isActive)
-                        .imageURL(imageURL)
-                        .address(request.getAddress() != null ? request.getAddress() : "")
-                        .city(request.getCity() != null ? request.getCity() : "")
-                        .state(request.getState() != null ? request.getState() : "")
-                        .country(request.getCountry() != null ? request.getCountry() : "")
-                        .gender(request.getGender() != null ? request.getGender() : "m")
-                        .maritalStatus(true)
-                        .createdBy(0L)
-                        .updatedBy(0L)
-                        .createdOn(timestamp)
-                        .updatedOn(timestamp)
-                        .build();
-
-                dbManager.save(newUserDetail);
-                existingUserDetail = newUserDetail;
-                userDetailMutated = true;
-                log.info("Saved UserDetail to MySQL with userId: {}", numericUserId);
-            }
-
-            // 3. MySQL login table (Login): if exists then update, else create new
-            if (existingLogin != null) {
-                if (reqEmail != null) {
-                    existingLogin.setEmail(reqEmail);
-                }
-                if (request.getMobile() != null) {
-                    existingLogin.setMobile(request.getMobile().trim());
-                }
-                if (request.getPassword() != null && !request.getPassword().trim().isEmpty()) {
-                    existingLogin.setPassword(request.getPassword().trim());
-                }
-                if (request.getIsActive() != null) {
-                    existingLogin.setIsActive(request.getIsActive());
-                } else if (request.getStatus() != null) {
-                    existingLogin.setIsActive("ACTIVE".equalsIgnoreCase(request.getStatus()));
-                } else if (existingUserDetail != null) {
-                    existingLogin.setIsActive(existingUserDetail.isActive());
-                }
-                existingLogin.setUpdatedOn(timestamp);
-
-                dbManager.save(existingLogin);
-                loginMutated = true;
-                savedLoginId = existingLogin.getLoginId();
-                log.info("Updated Login in MySQL for userId: {}", numericUserId);
-            } else {
-                long nextLoginId = dbManager.nextLongPrimaryKey(LoginDetail.class);
-                String password = (request.getPassword() != null && !request.getPassword().trim().isEmpty())
-                        ? request.getPassword().trim()
-                        : generateRandomPassword(8);
-
-                String email = (existingUserDetail != null && existingUserDetail.getEmail() != null)
-                        ? existingUserDetail.getEmail()
-                        : (reqEmail != null ? reqEmail : (mongoUser != null ? mongoUser.getEmail() : ""));
-                String mobile = (existingUserDetail != null && existingUserDetail.getMobile() != null)
-                        ? existingUserDetail.getMobile()
-                        : (request.getMobile() != null ? request.getMobile().trim() : "");
-                boolean isActive = (existingUserDetail != null) ? existingUserDetail.isActive() : true;
-
-                Login login = Login.builder()
-                        .loginId(nextLoginId)
-                        .userId(numericUserId)
-                        .createdBy(0L)
-                        .updatedBy(0L)
-                        .code("BOT")
-                        .email(email)
-                        .mobile(mobile)
-                        .password(password)
-                        .roleId(0)
-                        .isAccountConfig(true)
-                        .isActive(isActive)
-                        .createdOn(timestamp)
-                        .updatedOn(timestamp)
-                        .build();
-
-                dbManager.save(login);
-                existingLogin = login;
-                loginMutated = true;
-                savedLoginId = nextLoginId;
-                log.info("Saved Login to MySQL with loginId: {} for userId: {}", nextLoginId, numericUserId);
-            }
-
-            // 4. Verification of mandatory records in all 3 tables: login (MySQL), user (MySQL), users (MongoDB)
-            Users verifiedMongoUser = usersRepository.findById(savedMongoId).orElse(null);
-            UserDetail verifiedUserDetail = findUserDetailById(numericUserId);
-            Login verifiedLogin = findLoginByUserId(numericUserId);
-
-            if (verifiedMongoUser == null || verifiedUserDetail == null || verifiedLogin == null) {
-                log.error("Mandatory table verification failed! users (MongoDB): {}, user (MySQL): {}, login (MySQL): {}",
-                        verifiedMongoUser != null, verifiedUserDetail != null, verifiedLogin != null);
-
-                rollbackUserChanges(
-                        mongoMutated, originalMongoUser, savedMongoId,
-                        userDetailMutated, originalUserDetail, numericUserId,
-                        loginMutated, originalLogin, savedLoginId
-                );
-
-                List<String> missingTables = new ArrayList<>();
-                if (verifiedLogin == null) {
-                    missingTables.add("login (MySQL)");
-                }
-                if (verifiedUserDetail == null) {
-                    missingTables.add("user (MySQL)");
-                }
-                if (verifiedMongoUser == null) {
-                    missingTables.add("users (MongoDB)");
-                }
-
-                throw new Exception("Transaction rolled back: Mandatory record missing in table(s): " + String.join(", ", missingTables));
-            }
-
-            return verifiedMongoUser;
-        } catch (Exception e) {
-            log.error("Error updating user, undoing all changes: {}", e.getMessage(), e);
-            rollbackUserChanges(
-                    mongoMutated, originalMongoUser, savedMongoId,
-                    userDetailMutated, originalUserDetail, numericUserId,
-                    loginMutated, originalLogin, savedLoginId
-            );
-            throw new Exception("Error updating user (all changes undone): " + e.getMessage());
-        }
+        return registerUser(registerRequest);
     }
 }
