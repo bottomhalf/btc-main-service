@@ -137,7 +137,6 @@ public class UsersService {
             String pattern = searchTerm.trim();
 
             Criteria searchCriteria = new Criteria().orOperator(
-                    Criteria.where("username").regex(pattern, "i"),
                     Criteria.where("email").regex(pattern, "i"),
                     Criteria.where("firstName").regex(pattern, "i"),
                     Criteria.where("lastName").regex(pattern, "i")
